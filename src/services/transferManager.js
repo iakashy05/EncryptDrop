@@ -177,7 +177,8 @@ export class TransferManager {
     const file = transfer.fileObject;
     transfer.currentChunk = startChunkIndex;
 
-    const BLOCK_SIZE = 2 * 1024 * 1024; // 2MB disk prefetch block
+    // Must be an exact multiple of CHUNK_SIZE so block boundaries never skip bytes
+    const BLOCK_SIZE = 32 * CHUNK_SIZE; // 1,966,080 bytes (~1.9 MB)
 
     while (transfer.currentChunk < transfer.totalChunks) {
       if (transfer.isPaused || transfer.isCanceled) {

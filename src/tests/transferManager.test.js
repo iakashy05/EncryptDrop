@@ -193,6 +193,69 @@ describe('EncryptDrop High-Speed Transfer Logic Unit Tests', () => {
     expect(transferManager.pendingIncomingBatch).toBeNull();
   });
 
+  it('should stream a multi-MB file (>2MB) byte-for-byte without skipping bytes at block boundaries', async () => {
+    const size = 5 * 1024 * 1024 + 12345; // > 5 MB
+    const original = new Uint8Array(size);
+    for (let i = 0; i < size; i++) {
+      original[i] = i % 251;
+    }
+
+    const receivedChunks = [];
+    const writable = {
+      write: vi.fn(async (buf) => {
+        receivedChunks.push(new Uint8Array(buf));
+      }),
+      close: vi.fn().mockResolvedValue(undefined),
+      abort: vi.fn().mockResolvedValue(undefined)
+    };
+
+    const receiver = new TransferManager(null);
+    const mockWebRTC = {
+      on: () => {},
+      isBufferFull: () => false,
+      waitForBufferLow: async () => {},
+      send: (packet) => {
+        if (packet instanceof ArrayBuffer) {
+          receiver._handleBinaryChunk(packet);
+        }
+      }
+    };
+
+    const sender = new TransferManager(mockWebRTC);
+    const file = new File([original], 'large.mp4', { type: 'video/mp4' });
+    const manifest = await sender.buildFolderManifest([file]);
+    const fileMeta = manifest[0];
+
+    sender.outgoingTransfers.set(fileMeta.fileId, {
+      ...fileMeta,
+      isPaused: false,
+      isCanceled: false,
+      currentChunk: 0,
+      sentBytes: 0
+    });
+
+    receiver.pendingIncomingBatch = {
+      batchId: 'batch_large',
+      files: [{ ...fileMeta, fileObject: undefined }],
+      totalSize: fileMeta.size
+    };
+    receiver.acceptTransfer('batch_large', new Map([[fileMeta.fileId, writable]]));
+
+    await sender.streamFile(fileMeta.fileId);
+    await new Promise((r) => setTimeout(r, 30));
+
+    const totalReceived = receivedChunks.reduce((acc, c) => acc + c.byteLength, 0);
+    expect(totalReceived).toBe(size);
+
+    const combined = new Uint8Array(totalReceived);
+    let offset = 0;
+    for (const chunk of receivedChunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    expect(combined).toEqual(original);
+  });
+
   it('should purge RAM buffers, abort open writables, and revoke download URLs on clear()', () => {
     const transferManager = new TransferManager(null);
     const writable = { abort: vi.fn().mockResolvedValue(undefined) };
