@@ -9,14 +9,27 @@ import { FiDownload } from 'react-icons/fi';
 import { signalingService } from './services/socketSignaling';
 import { WebRTCManager } from './services/webrtc';
 import { TransferManager } from './services/transferManager';
-import { playConnectChime, playDisconnectChime, triggerHapticSuccess } from './services/audioHaptics';
+import { prepareStreamTargets } from './services/fileSystem';
+import {
+  playConnectChime,
+  playDisconnectChime,
+  triggerHapticSuccess,
+  isMuted as getInitialMuted,
+  toggleMute
+} from './services/audioHaptics';
 
-// Clean 6-character uppercase alphanumeric code (unambiguous charset)
+// Clean 6-character uppercase alphanumeric code (unambiguous charset, cryptographically random)
 const generateSessionCode = () => {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const randomValues = new Uint32Array(6);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(randomValues);
+  } else {
+    for (let i = 0; i < 6; i++) randomValues[i] = Math.floor(Math.random() * chars.length);
+  }
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
+    code += chars.charAt(randomValues[i] % chars.length);
   }
   return code;
 };
@@ -42,12 +55,35 @@ export default function App() {
   // App-Level Security: Transfer Approval state
   const [incomingRequest, setIncomingRequest] = useState(null);
   const [isWaitingApproval, setIsWaitingApproval] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [muted, setMuted] = useState(() => getInitialMuted());
 
   const webrtcRef = useRef(null);
   const transferManagerRef = useRef(null);
   const lastBytesRef = useRef(0);
   const speedIntervalRef = useRef(null);
   const disconnectTimerRef = useRef(null);
+  const isConnectedRef = useRef(false);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((message, tone = 'info') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ message, tone });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    const next = toggleMute();
+    setMuted(next);
+    showToast(next ? 'Sounds muted' : 'Sounds unmuted', 'info');
+  }, [showToast]);
+
+  const handleClearCompleted = useCallback(() => {
+    setTransfers((prev) => prev.filter((t) => !t.isCompleted && !t.isCanceled));
+  }, []);
 
   // Clean address bar (removes ?session=... from browser bar without reload)
   const cleanAddressBar = useCallback(() => {
@@ -265,12 +301,14 @@ export default function App() {
         clearTimeout(disconnectTimerRef.current);
         disconnectTimerRef.current = null;
       }
+      isConnectedRef.current = true;
       setIsConnected(true);
       setIsJoining(false);
       setJoinError('');
       setConnectionState('Connected');
       playConnectChime();
       triggerHapticSuccess();
+      lastBytesRef.current = 0;
       startSpeedMeter();
     });
 
@@ -303,7 +341,7 @@ export default function App() {
           disconnectTimerRef.current = null;
         }
         setConnectionState('Disconnected');
-        if (isConnected) {
+        if (isConnectedRef.current) {
           playDisconnectChime();
           cleanupAndResetSession(true);
         }
@@ -342,11 +380,40 @@ export default function App() {
 
     transferManager.on('transfer-accepted', () => {
       setIsWaitingApproval(false);
+      showToast('Transfer accepted — sending now', 'success');
     });
 
     transferManager.on('transfer-rejected', () => {
       setIsWaitingApproval(false);
-      alert('File transfer request was declined by the recipient.');
+      showToast('File transfer request was declined by the recipient.', 'error');
+    });
+
+    transferManager.on('transfer-paused', ({ fileId }) => {
+      setTransfers((prev) =>
+        prev.map((t) => (t.fileId === fileId ? { ...t, isPaused: true } : t))
+      );
+    });
+
+    transferManager.on('transfer-resumed', ({ fileId }) => {
+      setTransfers((prev) =>
+        prev.map((t) => (t.fileId === fileId ? { ...t, isPaused: false } : t))
+      );
+    });
+
+    transferManager.on('transfer-canceled', ({ fileId, reason }) => {
+      setTransfers((prev) =>
+        prev.map((t) =>
+          t.fileId === fileId
+            ? { ...t, isCanceled: true, isPaused: false, error: reason || 'Canceled' }
+            : t
+        )
+      );
+    });
+
+    transferManager.on('file-verified', ({ fileId, sha256Match }) => {
+      setTransfers((prev) =>
+        prev.map((t) => (t.fileId === fileId ? { ...t, sha256Match } : t))
+      );
     });
 
     // Transfer Progress Events
@@ -379,11 +446,11 @@ export default function App() {
       ]);
     });
 
-    transferManager.on('file-complete', ({ fileId, downloadUrl }) => {
+    transferManager.on('file-complete', ({ fileId, downloadUrl, savedToDisk }) => {
       setTransfers((prev) =>
         prev.map((t) =>
           t.fileId === fileId
-            ? { ...t, isCompleted: true, progressPercent: 100, downloadUrl }
+            ? { ...t, isCompleted: true, progressPercent: 100, downloadUrl, savedToDisk: Boolean(savedToDisk) }
             : t
         )
       );
@@ -396,6 +463,8 @@ export default function App() {
     speedIntervalRef.current = setInterval(() => {
       if (transferManagerRef.current) {
         const currentBytes = transferManagerRef.current.getTotalTransferredBytes();
+        const deltaBytes = Math.max(0, currentBytes - lastBytesRef.current);
+        lastBytesRef.current = currentBytes;
         // Real MegaBytes per second (MB/s)
         const mbPerSec = (deltaBytes / (1024 * 1024)).toFixed(1);
         setSpeedMbps(parseFloat(mbPerSec));
@@ -415,10 +484,21 @@ export default function App() {
   };
 
   // Transfer Approval Actions
-  const handleAcceptTransfer = (batchId) => {
-    if (transferManagerRef.current) {
-      transferManagerRef.current.acceptTransfer(batchId);
+  const handleAcceptTransfer = async (batchId) => {
+    if (!transferManagerRef.current) {
+      setIncomingRequest(null);
+      return;
     }
+
+    // Open File System Access save/directory picker inside the user click gesture
+    const files = incomingRequest?.batchId === batchId ? incomingRequest.files : [];
+    const { mode, writables } = await prepareStreamTargets(files);
+    if (mode === 'aborted') {
+      // User dismissed the save dialog — keep approval modal open
+      return;
+    }
+
+    transferManagerRef.current.acceptTransfer(batchId, writables);
     setIncomingRequest(null);
   };
 
@@ -467,12 +547,16 @@ export default function App() {
     signalingService.disconnect();
 
     if (speedIntervalRef.current) clearInterval(speedIntervalRef.current);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    lastBytesRef.current = 0;
 
+    isConnectedRef.current = false;
     setIsConnected(false);
     setIsJoining(false);
     setJoinError('');
     setIncomingRequest(null);
     setIsWaitingApproval(false);
+    setToast(null);
     setConnectionState('Disconnected');
     setTransfers([]);
     setSpeedMbps(0);
@@ -493,16 +577,38 @@ export default function App() {
     cleanupAndResetSession(true);
   };
 
+  // Allow Escape key to decline the incoming transfer modal
+  useEffect(() => {
+    if (!incomingRequest) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        handleRejectTransfer(incomingRequest.batchId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [incomingRequest]);
+
   return (
     <div className="min-h-screen doodle-bg text-slate-100 flex flex-col font-sans relative selection:bg-sky-500/20 overflow-x-hidden">
       <Navbar
         connectionState={connectionState}
         isConnected={isConnected}
         onEndSession={handleEndSession}
+        isMuted={muted}
+        onToggleMute={handleToggleMute}
       />
 
       <main className="flex-1 flex flex-col justify-center items-center w-full px-4 py-8 sm:py-12 z-10">
         <div className="w-full max-w-md mx-auto flex flex-col items-center justify-center space-y-6">
+          {/* Reconnecting banner */}
+          {connectionState === 'Reconnecting...' && (
+            <div className="w-full p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-amber-300 text-xs flex items-center justify-center space-x-2">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+              <span>Connection interrupted — attempting to reconnect…</span>
+            </div>
+          )}
+
           {!isConnected && (
             <SessionPairing
               sessionId={sessionId}
@@ -532,6 +638,7 @@ export default function App() {
                 onPause={handlePause}
                 onResume={handleResume}
                 onCancel={handleCancel}
+                onClearCompleted={handleClearCompleted}
                 speedMbps={speedMbps}
               />
             </>
@@ -541,16 +648,38 @@ export default function App() {
 
       <Footer />
 
+      {/* Unified Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-6 left-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-2xl border backdrop-blur-md animate-toast-in ${
+            toast.tone === 'error'
+              ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+              : toast.tone === 'success'
+              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+              : 'bg-[#121824]/95 border-slate-700/80 text-slate-200'
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
+
       {/* Quick Share / AirDrop Style Transfer Approval Modal */}
       {incomingRequest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="incoming-transfer-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200"
+        >
           <div className="bg-[#121824]/95 backdrop-blur-md border border-slate-700/80 rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-2xl space-y-5">
             <div className="flex items-center space-x-3.5">
               <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                 <FiDownload className="w-6 h-6" />
               </div>
               <div className="space-y-0.5">
-                <h3 className="text-base font-semibold text-slate-100">Incoming File Transfer</h3>
+                <h3 id="incoming-transfer-title" className="text-base font-semibold text-slate-100">Incoming File Transfer</h3>
                 <p className="text-xs text-slate-400">
                   {incomingRequest.files.length} file{incomingRequest.files.length > 1 ? 's' : ''} • {formatBytes(incomingRequest.totalSize)}
                 </p>

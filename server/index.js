@@ -9,14 +9,25 @@ import { Server } from 'socket.io';
 const app = express();
 const httpServer = createServer(app);
 
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
+  : '*';
+
 const io = new Server(httpServer, {
   cors: {
-    origin: '*',
+    origin: allowedOrigins,
     methods: ['GET', 'POST']
   },
   pingTimeout: 60000,   // 60s timeout to allow mobile devices to pick files in background
   pingInterval: 25000   // 25s ping interval
 });
+
+const SESSION_ID_REGEX = /^[A-Z0-9]{6}$/;
+const MAX_ACTIVE_ROOMS = 10000;
+
+function isValidSessionId(sessionId) {
+  return typeof sessionId === 'string' && SESSION_ID_REGEX.test(sessionId);
+}
 
 // Rooms state in RAM only: Map<sessionId, Set<socketId>>
 const activeRooms = new Map();
@@ -27,7 +38,23 @@ io.on('connection', (socket) => {
   console.log(`[EncryptDrop Signaling] Client connected: ${socket.id}`);
 
   // 1. Create or Host a Session Room
-  socket.on('create-room', ({ sessionId }) => {
+  socket.on('create-room', ({ sessionId } = {}) => {
+    if (!isValidSessionId(sessionId)) {
+      socket.emit('room-error', { message: 'Invalid session ID format.' });
+      return;
+    }
+
+    const existingRoom = activeRooms.get(sessionId);
+    if (existingRoom && existingRoom.size >= 2 && !existingRoom.has(socket.id)) {
+      socket.emit('room-error', { message: 'Session room is already in use.' });
+      return;
+    }
+
+    if (!existingRoom && activeRooms.size >= MAX_ACTIVE_ROOMS) {
+      socket.emit('room-error', { message: 'Server is at capacity. Please try again later.' });
+      return;
+    }
+
     socket.join(sessionId);
     if (!activeRooms.has(sessionId)) {
       activeRooms.set(sessionId, new Set());
@@ -45,7 +72,12 @@ io.on('connection', (socket) => {
   });
 
   // 2. Join an Existing Session Room
-  socket.on('join-room', ({ sessionId }) => {
+  socket.on('join-room', ({ sessionId } = {}) => {
+    if (!isValidSessionId(sessionId)) {
+      socket.emit('room-error', { message: 'Invalid session ID format.' });
+      return;
+    }
+
     const room = activeRooms.get(sessionId);
     if (!room || room.size === 0) {
       socket.emit('room-error', { message: 'Session ID not found or expired.' });
@@ -73,7 +105,10 @@ io.on('connection', (socket) => {
   });
 
   // 3. Relay WebRTC Signal Payload (Offer, Answer, ICE Candidates)
-  socket.on('signal', ({ sessionId, targetPeerId, signalData }) => {
+  socket.on('signal', ({ sessionId, signalData } = {}) => {
+    if (!isValidSessionId(sessionId) || !signalData || !socket.rooms.has(sessionId)) {
+      return;
+    }
     socket.to(sessionId).emit('signal', {
       senderPeerId: socket.id,
       signalData
@@ -81,7 +116,10 @@ io.on('connection', (socket) => {
   });
 
   // 4. End Session Signal (Explicit user action)
-  socket.on('end-session', ({ sessionId }) => {
+  socket.on('end-session', ({ sessionId } = {}) => {
+    if (!isValidSessionId(sessionId) || !socket.rooms.has(sessionId)) {
+      return;
+    }
     if (roomGraceTimers.has(sessionId)) {
       clearTimeout(roomGraceTimers.get(sessionId));
       roomGraceTimers.delete(sessionId);

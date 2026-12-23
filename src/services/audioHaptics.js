@@ -5,6 +5,35 @@
 
 let audioCtx = null;
 
+const MUTE_STORAGE_KEY = 'encryptdrop_muted';
+let muted = (() => {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MUTE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+})();
+
+export function isMuted() {
+  return muted;
+}
+
+export function setMuted(value) {
+  muted = Boolean(value);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(MUTE_STORAGE_KEY, String(muted));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function toggleMute() {
+  setMuted(!muted);
+  return muted;
+}
+
 function getAudioContext() {
   if (!audioCtx && typeof window !== 'undefined') {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -22,6 +51,7 @@ function getAudioContext() {
  * Play a pleasant ascending double-chime when devices pair.
  */
 export function playConnectChime() {
+  if (muted) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -58,6 +88,7 @@ export function playConnectChime() {
  * Play a descending soft chime when session is ended.
  */
 export function playDisconnectChime() {
+  if (muted) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -94,6 +125,7 @@ export function playDisconnectChime() {
  * Play a triumphant 3-tone chime when a file transfer successfully completes.
  */
 export function playCompleteChime() {
+  if (muted) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;

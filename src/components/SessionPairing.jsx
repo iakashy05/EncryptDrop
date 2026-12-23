@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   FiShare2,
@@ -51,13 +51,34 @@ export default function SessionPairing({
   isJoining,
   joinError,
   onJoinSession,
-  onHostSession,
   onCancelJoin
 }) {
   const [activeTab, setActiveTab] = useState('share'); // 'share' | 'join'
   const [manualCode, setManualCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const codeInputRef = useRef(null);
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  useEffect(() => {
+    if (joinError && codeInputRef.current) {
+      codeInputRef.current.focus();
+      codeInputRef.current.select();
+    }
+  }, [joinError]);
+
+  const handleNativeShare = async () => {
+    if (!pairingUrl || !canNativeShare) return;
+    try {
+      await navigator.share({
+        title: 'EncryptDrop Room',
+        text: `Join my EncryptDrop room with code ${sessionId}`,
+        url: pairingUrl
+      });
+    } catch {
+      // User canceled share sheet
+    }
+  };
 
   const handleCopyCode = async () => {
     if (!sessionId) return;
@@ -87,6 +108,9 @@ export default function SessionPairing({
     // Auto-capitalize and keep only alphanumeric characters, max 6
     const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
     setManualCode(cleaned);
+    if (cleaned.length === 6) {
+      onJoinSession(cleaned);
+    }
   };
 
   const handleManualSubmit = (e) => {
@@ -218,6 +242,17 @@ export default function SessionPairing({
                 {copiedLink ? <FiCheck className="w-3.5 h-3.5 text-emerald-400" /> : <FiLink className="w-3.5 h-3.5 text-slate-400" />}
                 <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
               </button>
+
+              {canNativeShare && (
+                <button
+                  onClick={handleNativeShare}
+                  aria-label="Share room link"
+                  className="px-3 py-2 bg-sky-600/20 hover:bg-sky-600/30 text-sky-400 rounded-xl text-xs font-medium transition-all border border-sky-500/30 active:scale-95 shadow-sm flex items-center justify-center"
+                  title="Share link"
+                >
+                  <FiShare2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -236,13 +271,19 @@ export default function SessionPairing({
           <form onSubmit={handleManualSubmit} className="space-y-4">
             <div className="space-y-1">
               <input
+                ref={codeInputRef}
                 type="text"
                 value={manualCode}
                 onChange={handleInputChange}
                 placeholder="e.g. K9X2B4"
                 autoFocus
+                aria-label="Room code or share link"
                 maxLength={manualCode.includes('session=') ? undefined : 6}
-                className="w-full bg-[#0b0f17] border border-slate-800 rounded-xl px-4 py-3 text-center font-mono text-xl tracking-[0.25em] font-bold text-slate-100 placeholder:text-slate-600 placeholder:font-sans placeholder:tracking-normal placeholder:text-sm placeholder:font-normal focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition-all uppercase"
+                className={`w-full bg-[#0b0f17] border rounded-xl px-4 py-3 text-center font-mono text-xl tracking-[0.25em] font-bold text-slate-100 placeholder:text-slate-600 placeholder:font-sans placeholder:tracking-normal placeholder:text-sm placeholder:font-normal focus:outline-none focus:ring-1 transition-all uppercase ${
+                  joinError
+                    ? 'border-rose-500/70 focus:border-rose-500 focus:ring-rose-500'
+                    : 'border-slate-800 focus:border-sky-500 focus:ring-sky-500'
+                }`}
               />
             </div>
 

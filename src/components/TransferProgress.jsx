@@ -1,37 +1,123 @@
 import React from 'react';
-import { FiPause, FiPlay, FiX, FiDownload, FiShield, FiArrowUpRight, FiArrowDownLeft, FiCheck } from 'react-icons/fi';
+import {
+  FiPause,
+  FiPlay,
+  FiX,
+  FiDownload,
+  FiShield,
+  FiArrowUpRight,
+  FiArrowDownLeft,
+  FiCheck,
+  FiTrash2
+} from 'react-icons/fi';
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(i >= 2 ? 1 : 0))} ${sizes[i]}`;
+}
+
+function formatEta(remainingBytes, speedMBps) {
+  if (!remainingBytes || remainingBytes <= 0 || !speedMBps || speedMBps <= 0) return null;
+  const seconds = Math.ceil(remainingBytes / (speedMBps * 1024 * 1024));
+  if (seconds < 60) return `~${seconds}s left`;
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `~${mins}m ${secs}s left`;
+}
 
 export default function TransferProgress({
   transfers,
   onPause,
   onResume,
   onCancel,
+  onClearCompleted,
   speedMbps
 }) {
   if (!transfers || transfers.length === 0) return null;
 
+  const doneCount = transfers.filter((t) => t.isCompleted || t.isCanceled).length;
+  const hasFinished = doneCount > 0;
+  const totalBytesAll = transfers.reduce((acc, t) => acc + (t.size || t.totalBytes || 0), 0);
+  const transferredBytesAll = transfers.reduce(
+    (acc, t) => acc + (t.direction === 'upload' ? (t.sentBytes || 0) : (t.receivedBytes || 0)),
+    0
+  );
+  const overallPercent = totalBytesAll > 0 ? Math.min(100, Math.round((transferredBytesAll / totalBytesAll) * 100)) : 0;
+  const overallEta = formatEta(totalBytesAll - transferredBytesAll, speedMbps);
+
   return (
     <div className="w-full max-w-md mx-auto space-y-3">
+      {/* Header Row */}
       <div className="flex items-center justify-between text-xs font-medium text-slate-400 px-1">
-        <span>Active Transfers ({transfers.length})</span>
-        {speedMbps > 0 && (
-          <span className="text-sky-400 font-mono text-[11px] bg-sky-500/10 border border-sky-500/20 px-2.5 py-0.5 rounded-xl">
-            {speedMbps.toFixed(2)} MB/s
-          </span>
-        )}
+        <span>Transfers ({transfers.length})</span>
+        <div className="flex items-center space-x-2">
+          {speedMbps > 0 && (
+            <span className="text-sky-400 font-mono text-[11px] bg-sky-500/10 border border-sky-500/20 px-2.5 py-0.5 rounded-xl">
+              {speedMbps.toFixed(1)} MB/s
+            </span>
+          )}
+          {hasFinished && typeof onClearCompleted === 'function' && (
+            <button
+              type="button"
+              onClick={onClearCompleted}
+              aria-label="Clear completed transfers"
+              className="flex items-center space-x-1 text-[11px] text-slate-400 hover:text-slate-200 bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/50 px-2 py-0.5 rounded-xl transition-colors"
+            >
+              <FiTrash2 className="w-3 h-3" />
+              <span>Clear</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="space-y-3">
+      {/* Aggregate Batch Progress Bar (3+ transfers) */}
+      {transfers.length >= 3 && (
+        <div className="bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-3.5 space-y-2 shadow-lg">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-slate-300 font-medium">
+              Batch Progress • {doneCount} / {transfers.length} done
+            </span>
+            <span className="text-slate-400 font-mono">
+              {overallPercent}%{overallEta ? ` • ${overallEta}` : ''}
+            </span>
+          </div>
+          <div className="w-full bg-[#0b0f17] rounded-full h-1.5 overflow-hidden border border-slate-800/80">
+            <div
+              className={`h-full transition-all duration-200 ${
+                doneCount === transfers.length ? 'bg-emerald-500' : 'bg-sky-500'
+              }`}
+              style={{ width: `${overallPercent}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Individual Transfer Cards */}
+      <div className="space-y-3 max-h-96 overflow-y-auto pr-1 custom-scrollbar">
         {transfers.map((item) => {
           const isUpload = item.direction === 'upload';
-          const isCompleted = Boolean(item.isCompleted || item.progressPercent >= 100);
+          const isCompleted = !item.isCanceled && Boolean(item.isCompleted || item.progressPercent >= 100);
 
           const totalBytesNum = item.size || item.totalBytes || 0;
-          const formattedSize = totalBytesNum > 0 ? (totalBytesNum / (1024 * 1024)).toFixed(2) : '0';
+          const movedBytesNum = isUpload ? (item.sentBytes || 0) : (item.receivedBytes || 0);
+          const itemEta = !isCompleted && !item.isCanceled && !item.isPaused
+            ? formatEta(totalBytesNum - movedBytesNum, speedMbps)
+            : null;
 
-          const statusText = isCompleted
-            ? (isUpload ? 'Uploaded P2P' : 'Received P2P')
-            : (isUpload ? 'Uploading P2P' : 'Receiving P2P');
+          const sizeLabel = isCompleted || movedBytesNum === 0
+            ? formatBytes(totalBytesNum)
+            : `${formatBytes(movedBytesNum)} / ${formatBytes(totalBytesNum)}`;
+
+          const statusText = item.isCanceled
+            ? (item.error || 'Canceled')
+            : item.isPaused
+            ? 'Paused'
+            : isCompleted
+            ? (isUpload ? 'Sent' : 'Received')
+            : (isUpload ? 'Sending' : 'Receiving');
 
           return (
             <div
@@ -41,11 +127,11 @@ export default function TransferProgress({
               {/* File Title & Direction */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2.5 truncate pr-3">
-                  <div className={`p-1.5 rounded-xl ${
-                    isCompleted 
-                      ? 'bg-emerald-500/10 text-emerald-400' 
-                      : isUpload 
-                      ? 'bg-purple-500/10 text-purple-400' 
+                  <div className={`p-1.5 rounded-xl shrink-0 ${
+                    isCompleted
+                      ? 'bg-emerald-500/10 text-emerald-400'
+                      : isUpload
+                      ? 'bg-purple-500/10 text-purple-400'
                       : 'bg-sky-500/10 text-sky-400'
                   }`}>
                     {isCompleted ? (
@@ -61,19 +147,19 @@ export default function TransferProgress({
                       {item.path || item.name || 'Transferring File...'}
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      {formattedSize} MB • {statusText}
+                      {sizeLabel} • {statusText}{itemEta ? ` • ${itemEta}` : ''}
                     </p>
                   </div>
                 </div>
 
-                {/* Minimalist Controls & Download Actions */}
-                <div className="flex items-center space-x-2">
-                  {/* Hide Pause & Cancel when completed */}
+                {/* Controls & Download Actions */}
+                <div className="flex items-center space-x-2 shrink-0">
                   {!isCompleted && !item.isCanceled && (
                     <>
                       {item.isPaused ? (
                         <button
                           onClick={() => onResume(item.fileId)}
+                          aria-label={`Resume ${item.name || 'transfer'}`}
                           className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs transition-all active:scale-95 shadow-sm"
                           title="Resume"
                         >
@@ -82,6 +168,7 @@ export default function TransferProgress({
                       ) : (
                         <button
                           onClick={() => onPause(item.fileId)}
+                          aria-label={`Pause ${item.name || 'transfer'}`}
                           className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs transition-all active:scale-95 shadow-sm"
                           title="Pause"
                         >
@@ -91,6 +178,7 @@ export default function TransferProgress({
 
                       <button
                         onClick={() => onCancel(item.fileId)}
+                        aria-label={`Cancel ${item.name || 'transfer'}`}
                         className="p-1.5 bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 rounded-xl text-xs transition-all active:scale-95 shadow-sm"
                         title="Cancel"
                       >
@@ -99,22 +187,30 @@ export default function TransferProgress({
                     </>
                   )}
 
-                  {/* CLEAN MINIMALIST SAVE FILE BUTTON (For Receiver on Completion) */}
-                  {isCompleted && !isUpload && (
-                    <a
-                      href={item.downloadUrl || '#'}
-                      download={item.name || 'downloaded_file'}
-                      onClick={(e) => {
-                        if (!item.downloadUrl) {
-                          e.preventDefault();
-                          alert('File is finalizing in browser RAM. Please try again in 1 second.');
-                        }
-                      }}
-                      className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-xl text-xs font-medium transition-all active:scale-95 shadow-sm"
-                    >
-                      <FiDownload className="w-3.5 h-3.5" />
-                      <span>Save File</span>
-                    </a>
+                  {/* Saved straight to disk */}
+                  {isCompleted && !isUpload && item.savedToDisk && (
+                    <div className="flex items-center space-x-1 px-2.5 py-1 bg-emerald-500/10 text-emerald-400 rounded-xl text-xs font-medium border border-emerald-500/20 shadow-sm">
+                      <FiCheck className="w-3.5 h-3.5" />
+                      <span>Saved to Disk</span>
+                    </div>
+                  )}
+
+                  {/* Save File button (when a download click is needed by the browser) */}
+                  {isCompleted && !isUpload && !item.savedToDisk && (
+                    item.downloadUrl ? (
+                      <a
+                        href={item.downloadUrl}
+                        download={item.name || 'downloaded_file'}
+                        className="flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-xl text-xs font-medium transition-all active:scale-95 shadow-sm"
+                      >
+                        <FiDownload className="w-3.5 h-3.5" />
+                        <span>Save File</span>
+                      </a>
+                    ) : (
+                      <span className="px-2.5 py-1 bg-slate-800/80 text-slate-400 rounded-xl text-[11px] font-medium border border-slate-700/50 animate-pulse">
+                        Finalizing...
+                      </span>
+                    )
                   )}
 
                   {/* Sender Completed Badge */}
@@ -132,32 +228,38 @@ export default function TransferProgress({
                 <div className="w-full bg-[#0b0f17] rounded-full h-1.5 overflow-hidden border border-slate-800/80">
                   <div
                     className={`h-full transition-all duration-200 ${
-                      item.isCanceled 
-                        ? 'bg-rose-500' 
-                        : isCompleted 
-                        ? 'bg-emerald-500' 
+                      item.isCanceled
+                        ? 'bg-rose-500'
+                        : isCompleted
+                        ? 'bg-emerald-500'
                         : 'bg-sky-500'
                     }`}
                     style={{ width: `${item.progressPercent || 0}%` }}
-                  ></div>
+                  />
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] text-slate-500">
                   <span>
-                    {item.isCanceled 
+                    {item.isCanceled
                       ? (item.error || 'Canceled')
-                      : item.isPaused 
-                      ? 'Paused' 
-                      : isCompleted 
-                      ? 'Completed 100%' 
+                      : item.isPaused
+                      ? 'Paused'
+                      : isCompleted
+                      ? 'Completed 100%'
                       : `${item.progressPercent || 0}%`}
                   </span>
 
                   {/* SHA-256 Checksum Match Indicator */}
-                  {item.sha256Match !== undefined && item.sha256Match !== null && (
+                  {item.sha256Match === true && (
                     <span className="flex items-center space-x-1 text-emerald-400 font-mono">
                       <FiShield className="w-3 h-3" />
                       <span>SHA-256 Verified</span>
+                    </span>
+                  )}
+                  {item.sha256Match === false && (
+                    <span className="flex items-center space-x-1 text-rose-400 font-mono">
+                      <FiShield className="w-3 h-3" />
+                      <span>SHA-256 Mismatch</span>
                     </span>
                   )}
                 </div>

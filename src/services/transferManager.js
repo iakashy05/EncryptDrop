@@ -1,46 +1,15 @@
 /**
  * EncryptDrop High-Speed P2P Transfer Manager
  * Hardware-accelerated native WebRTC DTLS streaming.
- * Handles folder zipping, zero-copy binary streaming, event-driven backpressure,
- * Quick Share-style transfer approval, pause/resume, and SHA-256 verification.
+ * Handles zero-zip direct folder/file streaming (File System Access API with RAM Blob fallback),
+ * event-driven backpressure, Quick Share-style transfer approval, pause/resume, and SHA-256 verification.
  */
-import JSZip from 'jszip';
-import { computeSHA256 } from './crypto.js';
+import { sanitizeRelativePath } from './fileSystem.js';
 import { playCompleteChime, triggerHapticSuccess } from './audioHaptics.js';
 
 export const CHUNK_SIZE = 60 * 1024; // 60KB (61,440 bytes + 40-byte header = 61,480 bytes < 65,535 SCTP MTU)
 const FILE_ID_HEADER_SIZE = 36;       // Fixed 36-byte header size for fileId
-
-/**
- * Check if a list of files represents a folder structure or multi-file folder selection.
- */
-function isFolderSelection(filesArray) {
-  return filesArray.some((f) => f.webkitRelativePath && f.webkitRelativePath.includes('/'));
-}
-
-/**
- * Compress a folder file list into a single zipped File object on-the-fly in browser RAM.
- */
-export async function zipFolderFiles(filesArray) {
-  const zip = new JSZip();
-  let folderName = 'Folder_Archive';
-
-  for (const file of filesArray) {
-    const relativePath = file.webkitRelativePath || file.name;
-    if (file.webkitRelativePath && file.webkitRelativePath.includes('/')) {
-      folderName = file.webkitRelativePath.split('/')[0];
-    }
-    zip.file(relativePath, file);
-  }
-
-  const zipBlob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 }
-  });
-
-  return new File([zipBlob], `${folderName}.zip`, { type: 'application/zip' });
-}
+const MAX_HASH_SIZE = 100 * 1024 * 1024; // Compute SHA-256 for files up to 100MB to avoid RAM spikes
 
 export class TransferManager {
   constructor(webrtcManager) {
@@ -50,7 +19,7 @@ export class TransferManager {
     this.outgoingTransfers = new Map(); // fileId -> { fileObject, name, path, size, isPaused, isCanceled, currentChunk, sentBytes }
     this.incomingTransfers = new Map(); // fileId -> { name, size, type, path, chunks: [], receivedBytes, isPaused, isCanceled }
 
-    this.pendingOutgoingBatch = null;
+    this.pendingOutgoingBatches = new Map(); // batchId -> manifest
     this.pendingIncomingBatch = null;
     this.lastProgressEmit = new Map(); // Throttle map: fileId -> timestamp
 
@@ -77,26 +46,24 @@ export class TransferManager {
 
   /**
    * Parse dropped or selected FileList / Folders into a standardized manifest array.
+   * Preserves nested folder relative paths without zipping so files stream straight from disk.
    */
   async buildFolderManifest(fileList) {
     const manifest = [];
-    let filesArray = Array.from(fileList);
-
-    if (isFolderSelection(filesArray)) {
-      console.log('[TransferManager] Folder detected! Zipping folder contents on-the-fly...');
-      const zippedFile = await zipFolderFiles(filesArray);
-      filesArray = [zippedFile];
-    }
+    const filesArray = Array.from(fileList);
 
     for (let i = 0; i < filesArray.length; i++) {
       const file = filesArray[i];
-      const relativePath = file.webkitRelativePath || file.name;
+      const rawPath = file.webkitRelativePath || file.name;
+      const sanitizedSegments = sanitizeRelativePath(rawPath);
+      const relativePath = sanitizedSegments.join('/');
+      const safeName = sanitizedSegments[sanitizedSegments.length - 1];
       const fileId = `f_${Date.now().toString(36)}_${i}_${Math.random().toString(36).substring(2, 8)}`;
       const totalChunks = Math.ceil(file.size / CHUNK_SIZE) || 1;
 
       manifest.push({
         fileId,
-        name: file.name,
+        name: safeName,
         path: relativePath,
         size: file.size,
         type: file.type || 'application/octet-stream',
@@ -129,7 +96,7 @@ export class TransferManager {
       });
     }
 
-    this.pendingOutgoingBatch = { batchId, manifest };
+    this.pendingOutgoingBatches.set(batchId, manifest);
 
     // Send request packet to receiver
     this.webrtc.send(JSON.stringify({
@@ -150,14 +117,21 @@ export class TransferManager {
 
   /**
    * Receiver accepts incoming transfer request.
+   * @param {string} batchId
+   * @param {Map<string, FileSystemWritableFileStream>|null} writableMap
    */
-  acceptTransfer(batchId) {
+  acceptTransfer(batchId, writableMap = null) {
     if (!this.pendingIncomingBatch || this.pendingIncomingBatch.batchId !== batchId) return;
 
     for (const meta of this.pendingIncomingBatch.files) {
+      const writable = writableMap ? writableMap.get(meta.fileId) || null : null;
       this.incomingTransfers.set(meta.fileId, {
         ...meta,
-        chunks: new Array(meta.totalChunks),
+        writable,
+        writeQueue: Promise.resolve(),
+        savedToDisk: false,
+        chunks: writable ? [] : new Array(meta.totalChunks),
+        receivedChunkIndices: new Set(),
         receivedChunksCount: 0,
         receivedBytes: 0,
         isPaused: false,
@@ -251,6 +225,23 @@ export class TransferManager {
         name: transfer.name,
         size: transfer.size
       });
+
+      // Optional SHA-256 verification for files up to 100MB
+      if (
+        typeof window !== 'undefined' &&
+        window.crypto?.subtle &&
+        file.size <= MAX_HASH_SIZE &&
+        this.webrtc
+      ) {
+        try {
+          const { computeSHA256 } = await import('./crypto.js');
+          const hash = await computeSHA256(await file.arrayBuffer());
+          transfer.expectedHash = hash;
+          this.webrtc.send(JSON.stringify({ type: 'FILE_HASH', fileId, hash }));
+        } catch (err) {
+          console.warn('[TransferManager] Could not compute SHA-256 hash:', err);
+        }
+      }
     }
   }
 
@@ -310,17 +301,29 @@ export class TransferManager {
       case 'TRANSFER_RESPONSE':
         if (packet.accepted) {
           this._emitEvent('transfer-accepted', { batchId: packet.batchId });
-          if (this.pendingOutgoingBatch && this.pendingOutgoingBatch.batchId === packet.batchId) {
-            const manifest = this.pendingOutgoingBatch.manifest;
-            this.pendingOutgoingBatch = null;
+          const manifest = this.pendingOutgoingBatches.get(packet.batchId);
+          if (manifest) {
+            this.pendingOutgoingBatches.delete(packet.batchId);
             for (const item of manifest) {
               await this.streamFile(item.fileId);
             }
           }
         } else {
+          const manifest = this.pendingOutgoingBatches.get(packet.batchId);
+          if (manifest) {
+            for (const item of manifest) {
+              const outgoing = this.outgoingTransfers.get(item.fileId);
+              if (outgoing) outgoing.isCanceled = true;
+              this._emitEvent('transfer-canceled', { fileId: item.fileId, reason: 'Declined by recipient' });
+            }
+            this.pendingOutgoingBatches.delete(packet.batchId);
+          }
           this._emitEvent('transfer-rejected', { batchId: packet.batchId });
-          this.pendingOutgoingBatch = null;
         }
+        break;
+
+      case 'FILE_HASH':
+        this._verifyIncomingHash(packet.fileId, packet.hash);
         break;
 
       case 'PAUSE':
@@ -345,10 +348,22 @@ export class TransferManager {
     const transfer = this.incomingTransfers.get(fileId);
 
     if (!transfer || transfer.isCanceled || transfer.isPaused) return;
+    // Ignore invalid or duplicate chunks so counters stay accurate in both disk and RAM modes
+    if (chunkIndex >= transfer.totalChunks || transfer.receivedChunkIndices.has(chunkIndex)) return;
 
-    transfer.chunks[chunkIndex] = rawBuffer;
+    transfer.receivedChunkIndices.add(chunkIndex);
     transfer.receivedChunksCount++;
     transfer.receivedBytes += rawBuffer.byteLength;
+
+    if (transfer.writable) {
+      transfer.writeQueue = transfer.writeQueue
+        .then(() => transfer.writable.write(rawBuffer))
+        .catch((err) => {
+          console.error(`[TransferManager] Disk write error for ${fileId}:`, err);
+        });
+    } else {
+      transfer.chunks[chunkIndex] = rawBuffer;
+    }
 
     this._emitThrottledProgress(fileId, transfer, 'download');
 
@@ -383,21 +398,67 @@ export class TransferManager {
         receivedBytes: transfer.receivedBytes || 0,
         totalBytes: transfer.size,
         size: transfer.size,
-        progressPercent: Math.min(progressPercent, 100)
+        progressPercent: Math.min(progressPercent, isComplete ? 100 : 99)
       });
     }
   }
 
+  async _verifyIncomingHash(fileId, expectedHash) {
+    const transfer = this.incomingTransfers.get(fileId);
+    if (!transfer || !expectedHash) return;
+
+    transfer.expectedHash = expectedHash;
+    if (!transfer.blob || typeof window === 'undefined' || !window.crypto?.subtle) return;
+
+    try {
+      const { computeSHA256 } = await import('./crypto.js');
+      const actualHash = await computeSHA256(await transfer.blob.arrayBuffer());
+      const sha256Match = actualHash === expectedHash;
+      transfer.sha256Match = sha256Match;
+      this._emitEvent('file-verified', { fileId, sha256Match });
+    } catch (err) {
+      console.warn('[TransferManager] SHA-256 verification failed:', err);
+    }
+  }
+
   /**
-   * Finalize received file, construct blob, and trigger completion chime.
+   * Finalize received file: close disk stream or construct RAM blob, and trigger completion chime.
    */
-  _finalizeFileDownload(fileId) {
+  async _finalizeFileDownload(fileId) {
     const transfer = this.incomingTransfers.get(fileId);
     if (!transfer) return;
+
+    if (transfer.writable) {
+      try {
+        await transfer.writeQueue;
+        await transfer.writable.close();
+        transfer.savedToDisk = true;
+      } catch (err) {
+        console.error(`[TransferManager] Error closing disk stream for ${fileId}:`, err);
+      }
+      transfer.writable = null;
+      transfer.chunks = [];
+      transfer.receivedChunkIndices.clear();
+
+      playCompleteChime();
+      triggerHapticSuccess();
+
+      this._emitEvent('file-complete', {
+        fileId,
+        downloadUrl: null,
+        savedToDisk: true,
+        name: transfer.name,
+        size: transfer.size
+      });
+      return;
+    }
 
     const blob = new Blob(transfer.chunks, { type: transfer.type || 'application/octet-stream' });
     const downloadUrl = URL.createObjectURL(blob);
     transfer.downloadUrl = downloadUrl;
+    transfer.blob = blob.size <= MAX_HASH_SIZE ? blob : null;
+    transfer.chunks = [];
+    transfer.receivedChunkIndices.clear();
 
     playCompleteChime();
     triggerHapticSuccess();
@@ -405,9 +466,14 @@ export class TransferManager {
     this._emitEvent('file-complete', {
       fileId,
       downloadUrl,
+      savedToDisk: false,
       name: transfer.name,
       size: transfer.size
     });
+
+    if (transfer.expectedHash) {
+      this._verifyIncomingHash(fileId, transfer.expectedHash);
+    }
   }
 
   pauseTransfer(fileId, notifyPeer = true) {
@@ -452,6 +518,12 @@ export class TransferManager {
     if (incoming) {
       incoming.isCanceled = true;
       incoming.chunks = [];
+      if (incoming.receivedChunkIndices) incoming.receivedChunkIndices.clear();
+      if (incoming.writable && !incoming.isCompleted) {
+        const w = incoming.writable;
+        incoming.writable = null;
+        Promise.resolve(w.abort()).catch(() => {});
+      }
     }
 
     if (notifyPeer && this.webrtc) {
@@ -486,11 +558,16 @@ export class TransferManager {
       if (transfer.downloadUrl) {
         URL.revokeObjectURL(transfer.downloadUrl);
       }
+      if (transfer.writable && !transfer.isCompleted) {
+        Promise.resolve(transfer.writable.abort()).catch(() => {});
+      }
+      transfer.writable = null;
       transfer.chunks = [];
+      if (transfer.receivedChunkIndices) transfer.receivedChunkIndices.clear();
     }
     this.outgoingTransfers.clear();
     this.incomingTransfers.clear();
-    this.pendingOutgoingBatch = null;
+    this.pendingOutgoingBatches.clear();
     this.pendingIncomingBatch = null;
     this.lastProgressEmit.clear();
     this.callbacks = {};

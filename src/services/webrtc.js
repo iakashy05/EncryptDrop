@@ -3,12 +3,26 @@
  * Handles peer connections, STUN candidates, backpressure throttling, and raw binary streaming.
  */
 
-const RTC_CONFIG = {
-  iceServers: [
+function buildIceServers() {
+  const servers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' }
-  ]
+  ];
+
+  const turnUrl = typeof import.meta !== 'undefined' && import.meta.env?.VITE_TURN_URL;
+  if (turnUrl) {
+    const turnConfig = { urls: turnUrl };
+    if (import.meta.env.VITE_TURN_USERNAME) turnConfig.username = import.meta.env.VITE_TURN_USERNAME;
+    if (import.meta.env.VITE_TURN_CREDENTIAL) turnConfig.credential = import.meta.env.VITE_TURN_CREDENTIAL;
+    servers.push(turnConfig);
+  }
+
+  return servers;
+}
+
+const RTC_CONFIG = {
+  iceServers: buildIceServers()
 };
 
 export class WebRTCManager {
@@ -16,6 +30,7 @@ export class WebRTCManager {
     this.peerConnection = null;
     this.dataChannel = null;
     this.callbacks = {};
+    this.pendingCandidates = [];
     this.MAX_BUFFER = 8 * 1024 * 1024; // 8MB high watermark threshold for high-speed pipelining
     this.LOW_BUFFER = 1024 * 1024;     // 1MB low watermark threshold
   }
@@ -53,7 +68,7 @@ export class WebRTCManager {
   createDataChannel(label = 'encryptdrop-transfer-channel') {
     if (!this.peerConnection) return;
     const channel = this.peerConnection.createDataChannel(label, {
-      ordered: false // Unordered reliable mode: eliminates Head-of-Line blocking for maximum speed
+      ordered: true // Ordered reliable mode ensures safe chunk ordering & accurate pause/resume
     });
     this._setupDataChannel(channel);
   }
@@ -106,6 +121,7 @@ export class WebRTCManager {
   async handleOfferAndCreateAnswer(offer) {
     if (!this.peerConnection) throw new Error('PeerConnection not initialized');
     await this.peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
+    await this._flushPendingCandidates();
     const answer = await this.peerConnection.createAnswer();
     await this.peerConnection.setLocalDescription(answer);
     return answer;
@@ -118,18 +134,34 @@ export class WebRTCManager {
   async handleAnswer(answer) {
     if (!this.peerConnection) return;
     await this.peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
+    await this._flushPendingCandidates();
   }
 
   /**
-   * Process incoming ICE candidate.
+   * Process incoming ICE candidate (queues until remoteDescription is set).
    * @param {RTCIceCandidateInit} candidate 
    */
   async addIceCandidate(candidate) {
     if (!this.peerConnection) return;
+    if (!this.peerConnection.remoteDescription || !this.peerConnection.remoteDescription.type) {
+      this.pendingCandidates.push(candidate);
+      return;
+    }
     try {
       await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
     } catch (e) {
       console.warn('[WebRTC] Failed to add ICE candidate:', e);
+    }
+  }
+
+  async _flushPendingCandidates() {
+    while (this.pendingCandidates.length > 0 && this.peerConnection) {
+      const candidate = this.pendingCandidates.shift();
+      try {
+        await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+      } catch (e) {
+        console.warn('[WebRTC] Failed to add queued ICE candidate:', e);
+      }
     }
   }
 
@@ -223,6 +255,7 @@ export class WebRTCManager {
       this.peerConnection.close();
       this.peerConnection = null;
     }
+    this.pendingCandidates = [];
     this.callbacks = {};
   }
 }

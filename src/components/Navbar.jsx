@@ -1,7 +1,7 @@
 import React from 'react';
-import { FiPower, FiWifi, FiWifiOff } from 'react-icons/fi';
+import { FiPower, FiWifiOff, FiVolume2, FiVolumeX } from 'react-icons/fi';
 
-export default function Navbar({ connectionState, isConnected, onEndSession }) {
+export default function Navbar({ connectionState, isConnected, onEndSession, isMuted, onToggleMute }) {
   return (
     <header className="w-full bg-[#0b0f17]/80 backdrop-blur-md border-b border-slate-800/70 px-4 sm:px-8 py-3 sticky top-0 z-40">
       <div className="max-w-6xl mx-auto flex items-center justify-between">
@@ -22,8 +22,24 @@ export default function Navbar({ connectionState, isConnected, onEndSession }) {
           </div>
         </div>
 
-        {/* Right Actions: Status & End Session */}
+        {/* Right Actions: Audio Mute, Status & End Session */}
         <div className="flex items-center space-x-2 sm:space-x-3">
+          {typeof onToggleMute === 'function' && (
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={isMuted ? 'Unmute sounds' : 'Mute sounds'}
+              title={isMuted ? 'Unmute sounds' : 'Mute sounds'}
+              className="p-1.5 rounded-xl bg-slate-800/60 hover:bg-slate-700/80 text-slate-400 hover:text-slate-200 border border-slate-700/50 transition-all active:scale-95"
+            >
+              {isMuted ? (
+                <FiVolumeX className="w-3.5 h-3.5" />
+              ) : (
+                <FiVolume2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
           {/* Connection Status Badge (Responsive text) */}
           <div
             className={`flex items-center space-x-2 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium border transition-colors shadow-sm ${
