@@ -248,27 +248,33 @@ export default function FileSelector({ onSendFiles, isConnected }) {
         </div>
       )}
 
-      <div className="w-full max-w-md mx-auto bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-5 sm:p-7 shadow-2xl space-y-5">
+      <div className="w-full max-w-md mx-auto bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-7 shadow-2xl space-y-4 sm:space-y-5">
         {/* Dropzone Container */}
         <div
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`border border-dashed rounded-xl p-6 sm:p-8 text-center transition-all flex flex-col items-center justify-center cursor-pointer ${
+          className={`border border-dashed rounded-xl px-4 py-5 sm:p-8 text-center transition-all flex flex-col items-center justify-center cursor-pointer ${
             isDragOver
               ? 'border-sky-500 bg-sky-500/5'
               : 'border-slate-800 hover:border-slate-700 bg-[#0b0f17]'
           }`}
         >
-          <div className="w-20 h-20 mb-3 flex items-center justify-center">
-            <img src="/logo.png" alt="EncryptDrop Icon" className="w-18 h-18 object-contain drop-shadow-md" />
+          <div className="w-14 h-14 sm:w-20 sm:h-20 mb-2.5 sm:mb-3 flex items-center justify-center">
+            <img src="/logo.png" alt="EncryptDrop Icon" className="w-14 h-14 sm:w-18 sm:h-18 object-contain drop-shadow-md" />
           </div>
 
-          <h3 className="text-sm font-semibold text-slate-200 mb-1">
-            Drag & Drop Files or Folders
+          <h3 className="text-[13px] sm:text-base font-semibold text-slate-200 mb-1">
+            <span className="hidden sm:inline">Drag & Drop Files or Folders</span>
+            <span className="sm:hidden">Share Files or Folders</span>
           </h3>
-          <p className="text-xs text-slate-500 mb-5 max-w-xs">
-            Direct P2P streaming — drop anywhere or press <span className="text-slate-400 font-mono">Ctrl+V</span> to paste.
+          <p className="text-[11px] sm:text-xs text-slate-500 mb-4 sm:mb-5 max-w-xs leading-relaxed">
+            <span className="hidden sm:inline">
+              Direct P2P streaming — drop anywhere or press <span className="text-slate-400 font-mono">Ctrl+V</span> to paste.
+            </span>
+            <span className="sm:hidden">
+              Direct P2P transfer with zero cloud storage.
+            </span>
           </p>
 
           {/* Hidden inputs */}
@@ -290,22 +296,22 @@ export default function FileSelector({ onSendFiles, isConnected }) {
           />
 
           {/* Action Buttons */}
-          <div className="flex space-x-2">
+          <div className="flex items-center gap-2 sm:gap-2.5 w-full max-w-[290px] sm:max-w-none sm:w-auto">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center space-x-1.5 px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-medium transition-all active:scale-95 shadow-sm shadow-sky-600/20"
+              className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-3 sm:px-4 py-2.5 sm:py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs sm:text-[13px] font-medium transition-all active:scale-95 shadow-sm shadow-sky-600/20 whitespace-nowrap"
             >
-              <FiFilePlus className="w-3.5 h-3.5" />
+              <FiFilePlus className="w-3.5 h-3.5 shrink-0" />
               <span>Select Files</span>
             </button>
 
             <button
               type="button"
               onClick={() => folderInputRef.current?.click()}
-              className="flex items-center space-x-1.5 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs font-medium transition-all active:scale-95 shadow-sm"
+              className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 px-3 sm:px-4 py-2.5 sm:py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-xl text-xs sm:text-[13px] font-medium transition-all active:scale-95 shadow-sm whitespace-nowrap"
             >
-              <FiFolderPlus className="w-3.5 h-3.5" />
+              <FiFolderPlus className="w-3.5 h-3.5 shrink-0" />
               <span>Select Folder</span>
             </button>
           </div>

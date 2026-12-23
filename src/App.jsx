@@ -13,9 +13,7 @@ import { prepareStreamTargets } from './services/fileSystem';
 import {
   playConnectChime,
   playDisconnectChime,
-  triggerHapticSuccess,
-  isMuted as getInitialMuted,
-  toggleMute
+  triggerHapticSuccess
 } from './services/audioHaptics';
 
 // Clean 6-character uppercase alphanumeric code (unambiguous charset, cryptographically random)
@@ -56,7 +54,6 @@ export default function App() {
   const [incomingRequest, setIncomingRequest] = useState(null);
   const [isWaitingApproval, setIsWaitingApproval] = useState(false);
   const [toast, setToast] = useState(null);
-  const [muted, setMuted] = useState(() => getInitialMuted());
 
   const webrtcRef = useRef(null);
   const transferManagerRef = useRef(null);
@@ -74,12 +71,6 @@ export default function App() {
       toastTimerRef.current = null;
     }, 3500);
   }, []);
-
-  const handleToggleMute = useCallback(() => {
-    const next = toggleMute();
-    setMuted(next);
-    showToast(next ? 'Sounds muted' : 'Sounds unmuted', 'info');
-  }, [showToast]);
 
   const handleClearCompleted = useCallback(() => {
     setTransfers((prev) => prev.filter((t) => !t.isCompleted && !t.isCanceled));
@@ -590,17 +581,15 @@ export default function App() {
   }, [incomingRequest]);
 
   return (
-    <div className="min-h-screen doodle-bg text-slate-100 flex flex-col font-sans relative selection:bg-sky-500/20 overflow-x-hidden">
+    <div className="min-h-[100dvh] doodle-bg text-slate-100 flex flex-col font-sans relative selection:bg-sky-500/20 overflow-x-hidden">
       <Navbar
         connectionState={connectionState}
         isConnected={isConnected}
         onEndSession={handleEndSession}
-        isMuted={muted}
-        onToggleMute={handleToggleMute}
       />
 
-      <main className="flex-1 flex flex-col justify-center items-center w-full px-4 py-8 sm:py-12 z-10">
-        <div className="w-full max-w-md mx-auto flex flex-col items-center justify-center space-y-6">
+      <main className="flex-1 flex flex-col justify-center items-center w-full px-3 sm:px-4 py-4 sm:py-10 z-10">
+        <div className="w-full max-w-md mx-auto flex flex-col items-center justify-center space-y-4 sm:space-y-6">
           {/* Reconnecting banner */}
           {connectionState === 'Reconnecting...' && (
             <div className="w-full p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-amber-300 text-xs flex items-center justify-center space-x-2">
