@@ -3,7 +3,7 @@ import { FiHeart, FiZap, FiLock, FiShield } from 'react-icons/fi';
 
 export default function Footer() {
   return (
-    <footer className="w-full border-t border-slate-800/60 py-3 sm:py-5 px-3 sm:px-4 z-10 mt-auto bg-[#0b0f17]/70 backdrop-blur-sm shrink-0">
+    <footer className="w-full border-t border-slate-800/60 py-3 sm:py-5 px-3 sm:px-4 z-10 mt-auto bg-[#0b0f17]/95 sm:bg-[#0b0f17]/70 sm:backdrop-blur-sm shrink-0">
       <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-1.5 sm:gap-3 text-[10px] sm:text-xs text-slate-400 text-center sm:text-left">
         {/* Left: App info */}
         <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-0.5 text-slate-400">

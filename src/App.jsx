@@ -89,26 +89,27 @@ export default function App() {
     }
   }, []);
 
-  // Save active session to sessionStorage for seamless refresh reconnection
+  // Save active session to localStorage (survives Android OS killing/reloading the PWA during file pick)
   const saveSessionToStorage = (sid, isHost) => {
     try {
       if (sid) {
-        sessionStorage.setItem('encryptdrop_active_session', JSON.stringify({
+        localStorage.setItem('encryptdrop_active_session', JSON.stringify({
           sessionId: sid,
           isHost: !!isHost,
           savedAt: Date.now()
         }));
       }
     } catch (err) {
-      console.warn('[EncryptDrop] Could not write session to sessionStorage:', err);
+      console.warn('[EncryptDrop] Could not write session to localStorage:', err);
     }
   };
 
   const clearSessionFromStorage = () => {
     try {
+      localStorage.removeItem('encryptdrop_active_session');
       sessionStorage.removeItem('encryptdrop_active_session');
     } catch (err) {
-      console.warn('[EncryptDrop] Could not clear sessionStorage:', err);
+      console.warn('[EncryptDrop] Could not clear session storage:', err);
     }
   };
 
@@ -232,9 +233,11 @@ export default function App() {
       return;
     }
 
-    // 2. Reconnection memory from sessionStorage (e.g. accidental page refresh)
+    // 2. Reconnection memory from localStorage (survives page refresh & Android low-memory reloads)
     try {
-      const stored = sessionStorage.getItem('encryptdrop_active_session');
+      const stored =
+        localStorage.getItem('encryptdrop_active_session') ||
+        sessionStorage.getItem('encryptdrop_active_session');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (parsed.sessionId && Date.now() - (parsed.savedAt || 0) < 10 * 60 * 1000) {
@@ -249,7 +252,7 @@ export default function App() {
         }
       }
     } catch (err) {
-      console.warn('[EncryptDrop App] Error reading sessionStorage:', err);
+      console.warn('[EncryptDrop App] Error reading stored session:', err);
     }
 
     // 3. Fallback: Host a fresh session

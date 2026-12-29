@@ -248,7 +248,7 @@ export default function FileSelector({ onSendFiles, isConnected }) {
         </div>
       )}
 
-      <div className="w-full max-w-md mx-auto bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-7 shadow-2xl space-y-4 sm:space-y-5">
+      <div className="w-full max-w-md mx-auto bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-7 shadow-2xl space-y-4 sm:space-y-5">
         {/* Dropzone Container */}
         <div
           onDragOver={handleDragOver}

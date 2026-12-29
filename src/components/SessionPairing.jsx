@@ -123,7 +123,7 @@ export default function SessionPairing({
   // 1. DEDICATED CONNECTING VIEW (When joining via QR scan or URL)
   if (isJoining) {
     return (
-      <div className="w-full max-w-md mx-auto p-6 sm:p-8 bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-2xl flex flex-col items-center text-center space-y-6">
+      <div className="w-full max-w-md mx-auto p-6 sm:p-8 bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-2xl flex flex-col items-center text-center space-y-6">
         <div className="relative flex items-center justify-center my-2">
           <div className="w-16 h-16 rounded-full bg-sky-500/10 border border-sky-500/30 flex items-center justify-center animate-pulse">
             <FiShield className="w-7 h-7 text-sky-400" />
@@ -165,7 +165,7 @@ export default function SessionPairing({
 
   // 2. STANDARD PAIRING VIEW (Share / Join Tabs)
   return (
-    <div className="w-full max-w-md mx-auto p-4 sm:p-7 bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-2xl space-y-4 sm:space-y-6">
+    <div className="w-full max-w-md mx-auto p-4 sm:p-7 bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-2xl space-y-4 sm:space-y-6">
       {/* Header Tabs */}
       <div className="flex bg-[#0b0f17] p-1 rounded-xl border border-slate-800">
         <button

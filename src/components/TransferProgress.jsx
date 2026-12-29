@@ -75,7 +75,7 @@ export default function TransferProgress({
 
       {/* Aggregate Batch Progress Bar (3+ transfers) */}
       {transfers.length >= 3 && (
-        <div className="bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-3.5 space-y-2 shadow-lg">
+        <div className="bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3.5 space-y-2 shadow-lg">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-slate-300 font-medium">
               Batch Progress • {doneCount} / {transfers.length} done
@@ -122,7 +122,7 @@ export default function TransferProgress({
           return (
             <div
               key={item.fileId}
-              className="bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl"
+              className="bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl"
             >
               {/* File Title & Direction */}
               <div className="flex items-center justify-between">

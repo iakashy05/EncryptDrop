@@ -52,7 +52,7 @@ export default function TextShare({ messages, onSendText, onDismissMessage }) {
   const expanded = isOpen || hasMessages;
 
   return (
-    <div className="w-full max-w-md mx-auto bg-[#121824]/90 backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-xl overflow-hidden">
+    <div className="w-full max-w-md mx-auto bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-xl overflow-hidden">
       <button
         type="button"
         onClick={() => setIsOpen((v) => !v)}
