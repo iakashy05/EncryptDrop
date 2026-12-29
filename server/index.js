@@ -13,6 +13,56 @@ const allowedOrigins = process.env.CORS_ORIGIN
   ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
   : '*';
 
+// Basic CORS for /api/ice-servers
+app.use('/api', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (allowedOrigins === '*') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
+// Returns STUN servers plus optional TURN relay credentials for cross-network (SIM <-> Wi-Fi) P2P
+app.get('/api/ice-servers', async (req, res) => {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
+  ];
+
+  // Option 1: Static TURN credentials via server env vars
+  if (process.env.TURN_URL) {
+    const turnUrls = process.env.TURN_URL.split(',').map((u) => u.trim()).filter(Boolean);
+    const turnServer = { urls: turnUrls };
+    if (process.env.TURN_USERNAME) turnServer.username = process.env.TURN_USERNAME;
+    if (process.env.TURN_CREDENTIAL) turnServer.credential = process.env.TURN_CREDENTIAL;
+    iceServers.push(turnServer);
+  }
+
+  // Option 2: Ephemeral TURN credentials from Metered.ca API
+  if (process.env.METERED_APP_DOMAIN && process.env.METERED_API_KEY) {
+    try {
+      const meteredUrl = `https://${process.env.METERED_APP_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
+      const response = await fetch(meteredUrl);
+      if (response.ok) {
+        const dynamicServers = await response.json();
+        if (Array.isArray(dynamicServers)) {
+          return res.json({ iceServers: [...iceServers, ...dynamicServers] });
+        }
+      }
+    } catch (err) {
+      console.warn('[EncryptDrop Signaling] Failed to fetch Metered TURN creds:', err.message);
+    }
+  }
+
+  return res.json({ iceServers });
+});
+
 const io = new Server(httpServer, {
   cors: {
     origin: allowedOrigins,

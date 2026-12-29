@@ -3,16 +3,23 @@
  * Handles peer connections, STUN candidates, backpressure throttling, and raw binary streaming.
  */
 
-function buildIceServers() {
+function isMobileDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
+export function buildIceServers() {
   const servers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' }
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
   ];
 
   const turnUrl = typeof import.meta !== 'undefined' && import.meta.env?.VITE_TURN_URL;
   if (turnUrl) {
-    const turnConfig = { urls: turnUrl };
+    const turnUrls = turnUrl.split(',').map((u) => u.trim()).filter(Boolean);
+    const turnConfig = { urls: turnUrls };
     if (import.meta.env.VITE_TURN_USERNAME) turnConfig.username = import.meta.env.VITE_TURN_USERNAME;
     if (import.meta.env.VITE_TURN_CREDENTIAL) turnConfig.credential = import.meta.env.VITE_TURN_CREDENTIAL;
     servers.push(turnConfig);
@@ -21,28 +28,35 @@ function buildIceServers() {
   return servers;
 }
 
-const RTC_CONFIG = {
-  iceServers: buildIceServers()
-};
-
 export class WebRTCManager {
   constructor() {
     this.peerConnection = null;
     this.dataChannel = null;
     this.callbacks = {};
     this.pendingCandidates = [];
-    this.MAX_BUFFER = 8 * 1024 * 1024; // 8MB high watermark threshold for high-speed pipelining
-    this.LOW_BUFFER = 1024 * 1024;     // 1MB low watermark threshold
+    // Smaller buffers on mobile prevent browser OOM crashes when selecting/sending large files
+    const mobile = isMobileDevice();
+    this.MAX_BUFFER = mobile ? 2 * 1024 * 1024 : 8 * 1024 * 1024;
+    this.LOW_BUFFER = mobile ? 512 * 1024 : 1024 * 1024;
   }
 
   /**
    * Initialize RTCPeerConnection and wire up ICE candidate handlers.
-   * @param {Function} onIceCandidate 
+   * @param {Function} onIceCandidate
+   * @param {Array<RTCIceServer>} [customIceServers]
    */
-  initPeerConnection(onIceCandidate) {
+  initPeerConnection(onIceCandidate, customIceServers = null) {
     if (this.peerConnection) return;
 
-    this.peerConnection = new RTCPeerConnection(RTC_CONFIG);
+    const rtcConfig = {
+      iceServers: Array.isArray(customIceServers) && customIceServers.length > 0
+        ? customIceServers
+        : buildIceServers(),
+      iceCandidatePoolSize: 10,
+      bundlePolicy: 'max-bundle'
+    };
+
+    this.peerConnection = new RTCPeerConnection(rtcConfig);
 
     this.peerConnection.onicecandidate = (event) => {
       if (event.candidate && onIceCandidate) {
@@ -103,14 +117,27 @@ export class WebRTCManager {
   }
 
   /**
-   * Generate SDP Offer.
+   * Generate SDP Offer (supports iceRestart for seamless network switches & mobile wakeups).
+   * @param {RTCOfferOptions} [options]
    * @returns {Promise<RTCSessionDescriptionInit>}
    */
-  async createOffer() {
+  async createOffer(options = undefined) {
     if (!this.peerConnection) throw new Error('PeerConnection not initialized');
-    const offer = await this.peerConnection.createOffer();
+    const offer = await this.peerConnection.createOffer(options);
     await this.peerConnection.setLocalDescription(offer);
     return offer;
+  }
+
+  /**
+   * Trigger an ICE restart offer to recover from temporary mobile disconnects or network changes.
+   * @returns {Promise<RTCSessionDescriptionInit|null>}
+   */
+  async restartIce() {
+    if (!this.peerConnection) return null;
+    if (typeof this.peerConnection.restartIce === 'function') {
+      this.peerConnection.restartIce();
+    }
+    return this.createOffer({ iceRestart: true });
   }
 
   /**

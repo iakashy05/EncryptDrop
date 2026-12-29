@@ -3,12 +3,14 @@ import Navbar from './components/Navbar';
 import SessionPairing from './components/SessionPairing';
 import FileSelector from './components/FileSelector';
 import TransferProgress from './components/TransferProgress';
+import TextShare from './components/TextShare';
 import Footer from './components/Footer';
 import { FiDownload } from 'react-icons/fi';
 
 import { signalingService } from './services/socketSignaling';
 import { WebRTCManager } from './services/webrtc';
 import { TransferManager } from './services/transferManager';
+import { acquireWakeLock, releaseWakeLock } from './services/wakeLock';
 import { prepareStreamTargets } from './services/fileSystem';
 import {
   playConnectChime,
@@ -54,6 +56,9 @@ export default function App() {
   const [incomingRequest, setIncomingRequest] = useState(null);
   const [isWaitingApproval, setIsWaitingApproval] = useState(false);
   const [toast, setToast] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [pendingSharedText, setPendingSharedText] = useState('');
+  const [pendingSharedFiles, setPendingSharedFiles] = useState([]);
 
   const webrtcRef = useRef(null);
   const transferManagerRef = useRef(null);
@@ -61,6 +66,7 @@ export default function App() {
   const speedIntervalRef = useRef(null);
   const disconnectTimerRef = useRef(null);
   const isConnectedRef = useRef(false);
+  const isHostRef = useRef(false);
   const toastTimerRef = useRef(null);
 
   const showToast = useCallback((message, tone = 'info') => {
@@ -178,10 +184,46 @@ export default function App() {
     };
   }, [isConnected, transfers]);
 
-  // Read URL params on page load for one-click QR join or restore from sessionStorage
+  // Read URL params on page load for one-click QR join, PWA share target, or sessionStorage restore
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sessionParam = params.get('session');
+
+    // Capture incoming PWA OS Share Target text/url
+    const sharedParts = [
+      params.get('shared_title'),
+      params.get('shared_text'),
+      params.get('shared_url')
+    ].filter(Boolean);
+    if (sharedParts.length > 0) {
+      setPendingSharedText(sharedParts.join('\n'));
+    }
+
+    // Capture incoming PWA OS Share Target files cached by sw.js
+    if (params.get('shared') === '1' && typeof caches !== 'undefined') {
+      (async () => {
+        try {
+          const cache = await caches.open('encryptdrop-share-target-v1');
+          const manifestRes = await cache.match('/__shared_manifest__');
+          if (!manifestRes) return;
+          const manifest = await manifestRes.json();
+          const restored = [];
+          for (const entry of manifest) {
+            const fileRes = await cache.match(entry.key);
+            if (!fileRes) continue;
+            const blob = await fileRes.blob();
+            restored.push(new File([blob], entry.name, { type: entry.type || blob.type }));
+          }
+          await caches.delete('encryptdrop-share-target-v1');
+          if (restored.length > 0) {
+            setPendingSharedFiles(restored);
+            showToast(`${restored.length} shared file${restored.length > 1 ? 's' : ''} ready to send`, 'info');
+          }
+        } catch (err) {
+          console.warn('[PWA] Could not load shared files:', err);
+        }
+      })();
+    }
 
     // 1. Direct QR scan or shared link in URL
     if (sessionParam) {
@@ -214,8 +256,64 @@ export default function App() {
     handleHostSession();
   }, []);
 
+  // Keep screen awake while any file transfer is active (prevents mobile throttling/sleep)
+  useEffect(() => {
+    const hasActiveTransfer = transfers.some((t) => !t.isCompleted && !t.isCanceled && !t.isPaused);
+    if (hasActiveTransfer) {
+      acquireWakeLock();
+    } else {
+      releaseWakeLock();
+    }
+    return () => {
+      releaseWakeLock();
+    };
+  }, [transfers]);
+
+  // Auto-deliver any pending PWA shared text/files once connected
+  useEffect(() => {
+    if (!isConnected || !transferManagerRef.current) return;
+    if (pendingSharedText) {
+      const sent = transferManagerRef.current.sendTextMessage(pendingSharedText);
+      if (sent) {
+        setMessages((prev) => [...prev, sent]);
+        showToast('Shared text sent!', 'success');
+      }
+      setPendingSharedText('');
+    }
+    if (pendingSharedFiles.length > 0) {
+      const files = pendingSharedFiles;
+      setPendingSharedFiles([]);
+      transferManagerRef.current.requestSendFiles(files).catch((err) => {
+        console.error('[EncryptDrop App] Error sending shared files:', err);
+      });
+    }
+  }, [isConnected, pendingSharedText, pendingSharedFiles, showToast]);
+
+  // Attempt ICE restart when returning from mobile file picker or background tab
+  useEffect(() => {
+    const onVisibilityChange = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const webrtc = webrtcRef.current;
+      const pc = webrtc?.peerConnection;
+      if (!pc) return;
+      if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+        console.log('[EncryptDrop App] Tab visible again with state:', pc.connectionState, '— attempting ICE restart');
+        try {
+          if (isHostRef.current) {
+            const offer = await webrtc.restartIce();
+            if (offer) signalingService.sendSignal({ type: 'offer', offer });
+          }
+        } catch (err) {
+          console.warn('[EncryptDrop App] ICE restart failed:', err);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
   // Setup WebRTC and Socket Signaling
-  const initP2P = (roomSessionId, isHost) => {
+  const initP2P = async (roomSessionId, isHost) => {
     if (disconnectTimerRef.current) {
       clearTimeout(disconnectTimerRef.current);
       disconnectTimerRef.current = null;
@@ -223,6 +321,7 @@ export default function App() {
 
     // Clear previous connections
     if (webrtcRef.current) webrtcRef.current.close();
+    isHostRef.current = isHost;
 
     const webrtc = new WebRTCManager();
     webrtcRef.current = webrtc;
@@ -235,9 +334,31 @@ export default function App() {
     const signalingUrl = import.meta.env.VITE_SIGNALING_URL || `http://${hostname}:3001`;
     signalingService.connect(signalingUrl);
 
+    // Fetch ICE / TURN servers from signaling server so mobile SIM <-> Wi-Fi works seamlessly
+    let iceServers = null;
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${signalingUrl.replace(/\/$/, '')}/api/ice-servers`, {
+        signal: controller.signal
+      });
+      clearTimeout(timeout);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+          iceServers = data.iceServers;
+        }
+      }
+    } catch {
+      // Fall back silently to built-in STUN / VITE_TURN_* config
+    }
+
+    // Guard against overlapping initP2P calls
+    if (webrtcRef.current !== webrtc) return;
+
     webrtc.initPeerConnection((candidate) => {
       signalingService.sendSignal({ type: 'candidate', candidate });
-    });
+    }, iceServers);
 
     if (isHost) {
       signalingService.createRoom(roomSessionId);
@@ -320,13 +441,31 @@ export default function App() {
       } else if (state === 'disconnected') {
         setConnectionState('Reconnecting...');
         if (!disconnectTimerRef.current) {
-          disconnectTimerRef.current = setTimeout(() => {
-            console.log('[EncryptDrop App] WebRTC reconnection grace period expired.');
-            playDisconnectChime();
-            cleanupAndResetSession(true);
-          }, 15000);
+          // Longer 60s grace period so mobile users picking files aren't disconnected
+          const scheduleCleanup = () => {
+            disconnectTimerRef.current = setTimeout(() => {
+              if (typeof document !== 'undefined' && document.hidden) {
+                // Don't kill the session while the mobile file picker is still open
+                scheduleCleanup();
+                return;
+              }
+              console.log('[EncryptDrop App] WebRTC reconnection grace period expired.');
+              playDisconnectChime();
+              cleanupAndResetSession(true);
+            }, 60000);
+          };
+          scheduleCleanup();
         }
       } else if (state === 'failed' || state === 'closed') {
+        if (state === 'failed' && isHostRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          webrtc.restartIce()
+            .then((offer) => {
+              if (offer) signalingService.sendSignal({ type: 'offer', offer });
+            })
+            .catch(() => {});
+          setConnectionState('Reconnecting...');
+          return;
+        }
         if (disconnectTimerRef.current) {
           clearTimeout(disconnectTimerRef.current);
           disconnectTimerRef.current = null;
@@ -405,6 +544,11 @@ export default function App() {
       setTransfers((prev) =>
         prev.map((t) => (t.fileId === fileId ? { ...t, sha256Match } : t))
       );
+    });
+
+    transferManager.on('text-message', (msg) => {
+      setMessages((prev) => [...prev, msg]);
+      showToast('New text message received', 'info');
     });
 
     // Transfer Progress Events
@@ -527,7 +671,25 @@ export default function App() {
     }
   };
 
+  const handleSendText = (text) => {
+    if (!transferManagerRef.current || !isConnected) return;
+    try {
+      const sent = transferManagerRef.current.sendTextMessage(text);
+      if (sent) {
+        setMessages((prev) => [...prev, sent]);
+      }
+    } catch (err) {
+      console.error('[EncryptDrop App] Error sending text:', err);
+      showToast('Could not send text message', 'error');
+    }
+  };
+
+  const handleDismissMessage = (id) => {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+  };
+
   const cleanupAndResetSession = (isExplicitEnd = false) => {
+    releaseWakeLock();
     if (disconnectTimerRef.current) {
       clearTimeout(disconnectTimerRef.current);
       disconnectTimerRef.current = null;
@@ -548,6 +710,7 @@ export default function App() {
     setIncomingRequest(null);
     setIsWaitingApproval(false);
     setToast(null);
+    setMessages([]);
     setConnectionState('Disconnected');
     setTransfers([]);
     setSpeedMbps(0);
@@ -613,6 +776,12 @@ export default function App() {
           {isConnected && (
             <>
               <FileSelector onSendFiles={handleSendFiles} isConnected={isConnected} />
+
+              <TextShare
+                messages={messages}
+                onSendText={handleSendText}
+                onDismissMessage={handleDismissMessage}
+              />
 
               {/* Waiting for Recipient Approval Banner */}
               {isWaitingApproval && (

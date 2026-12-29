@@ -9,7 +9,9 @@ import { playCompleteChime, triggerHapticSuccess } from './audioHaptics.js';
 
 export const CHUNK_SIZE = 60 * 1024; // 60KB (61,440 bytes + 40-byte header = 61,480 bytes < 65,535 SCTP MTU)
 const FILE_ID_HEADER_SIZE = 36;       // Fixed 36-byte header size for fileId
-const MAX_HASH_SIZE = 100 * 1024 * 1024; // Compute SHA-256 for files up to 100MB to avoid RAM spikes
+const IS_MOBILE = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+// Keep full-file SHA-256 RAM cap lower on mobile to avoid OOM crashes
+const MAX_HASH_SIZE = IS_MOBILE ? 15 * 1024 * 1024 : 100 * 1024 * 1024;
 
 export class TransferManager {
   constructor(webrtcManager) {
@@ -177,8 +179,9 @@ export class TransferManager {
     const file = transfer.fileObject;
     transfer.currentChunk = startChunkIndex;
 
-    // Must be an exact multiple of CHUNK_SIZE so block boundaries never skip bytes
-    const BLOCK_SIZE = 32 * CHUNK_SIZE; // 1,966,080 bytes (~1.9 MB)
+    // Must be an exact multiple of CHUNK_SIZE so block boundaries never skip bytes.
+    // Use smaller prefetch block on mobile to reduce memory pressure.
+    const BLOCK_SIZE = (IS_MOBILE ? 16 : 32) * CHUNK_SIZE;
 
     while (transfer.currentChunk < transfer.totalChunks) {
       if (transfer.isPaused || transfer.isCanceled) {
@@ -338,7 +341,35 @@ export class TransferManager {
       case 'CANCEL':
         this.cancelTransfer(packet.fileId, false);
         break;
+
+      case 'TEXT_MESSAGE':
+        if (typeof packet.text === 'string' && packet.text.length > 0) {
+          this._emitEvent('text-message', {
+            id: packet.id || `msg_${Date.now()}`,
+            text: packet.text,
+            sentAt: packet.sentAt || Date.now(),
+            direction: 'incoming'
+          });
+        }
+        break;
     }
+  }
+
+  /**
+   * Send a plain text snippet or URL directly over the DataChannel.
+   */
+  sendTextMessage(text) {
+    const clean = typeof text === 'string' ? text.trim() : '';
+    if (!clean || !this.webrtc) return null;
+
+    const payload = {
+      type: 'TEXT_MESSAGE',
+      id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      text: clean,
+      sentAt: Date.now()
+    };
+    this.webrtc.send(JSON.stringify(payload));
+    return { id: payload.id, text: payload.text, sentAt: payload.sentAt, direction: 'outgoing' };
   }
 
   /**
