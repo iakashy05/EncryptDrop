@@ -8,7 +8,7 @@
     <a href="docs/deployment.md">Deploy</a> &nbsp;·&nbsp;
     <a href="docs/privacy.md">Privacy and security</a>
   </p>
-  <a href="https://github.com/iakashy05/FileShare/actions/workflows/ci.yml"><img src="https://github.com/iakashy05/FileShare/actions/workflows/ci.yml/badge.svg?branch=main" alt="Continuous integration" /></a>
+  <a href="https://github.com/iakashy05/EncryptDrop/actions/workflows/ci.yml"><img src="https://github.com/iakashy05/EncryptDrop/actions/workflows/ci.yml/badge.svg?branch=main" alt="Continuous integration" /></a>
 </div>
 
 ![EncryptDrop desktop pairing screen](docs/desktop.png)
@@ -40,8 +40,8 @@ EncryptDrop connects two browsers over an encrypted WebRTC data channel. No acco
 Use Node.js 24 and npm. Clone the project and install the locked dependencies.
 
 ```sh
-git clone https://github.com/iakashy05/FileShare.git
-cd FileShare
+git clone https://github.com/iakashy05/EncryptDrop.git
+cd EncryptDrop
 npm ci
 ```
 
