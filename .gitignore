@@ -25,3 +25,9 @@ yarn-error.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local browser reports and production-like test bundle
+playwright-report/
+test-results/
+dist-test/
+.env.*.local

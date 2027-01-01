@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { FiMessageSquare, FiSend, FiCopy, FiCheck, FiX, FiChevronDown, FiChevronUp } from 'react-icons/fi';
+import { webLink } from '../services/sharing';
+import { FiClipboard, FiExternalLink, FiMessageSquare, FiSend, FiCopy, FiCheck, FiX, FiChevronDown, FiChevronUp } from 'react-icons/fi';
 
 async function copyText(text) {
   if (!text) return false;
@@ -27,21 +28,47 @@ async function copyText(text) {
   }
 }
 
-export default function TextShare({ messages, onSendText, onDismissMessage }) {
+export default function TextShare({ sharedText, onImport, messages, onSendText, onDismissMessage }) {
   const [draft, setDraft] = useState('');
   const [isOpen, setIsOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const field = React.useRef(null);
+  React.useEffect(() => { if (messages.length) setIsOpen(true); }, [messages.length]);
+  React.useEffect(() => {
+    if (sharedText) {
+      setDraft(sharedText);
+      setIsOpen(true);
+      onImport();
+    }
+  }, [sharedText, onImport]);
+  async function paste() {
+    try {
+      const text = await navigator.clipboard.readText();
+      setDraft(text);
+      setNotice(text ? '' : 'Your clipboard is empty.');
+    } catch {
+      setNotice('Paste directly into the text box.');
+    }
+    field.current?.focus();
+  }
   const [copiedId, setCopiedId] = useState(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     const trimmed = draft.trim();
     if (!trimmed) return;
-    onSendText(trimmed);
+    if (new TextEncoder().encode(trimmed).length > 10000) {
+      setNotice('This note is too long. Send it as a text file instead.');
+      return;
+    }
+    if (!onSendText(trimmed)) return;
+    setNotice('');
     setDraft('');
   };
 
   const handleCopy = async (msg) => {
     const ok = await copyText(msg.text);
+    setNotice(ok ? '' : 'Select the message and copy it manually.');
     if (ok) {
       setCopiedId(msg.id);
       setTimeout(() => setCopiedId((prev) => (prev === msg.id ? null : prev)), 1800);
@@ -49,12 +76,13 @@ export default function TextShare({ messages, onSendText, onDismissMessage }) {
   };
 
   const hasMessages = messages && messages.length > 0;
-  const expanded = isOpen || hasMessages;
+  const expanded = isOpen;
 
   return (
-    <div className="w-full max-w-md mx-auto bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-xl overflow-hidden">
+    <div className="w-full max-w-2xl mx-auto bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-xl overflow-hidden">
       <button
         type="button"
+        aria-expanded={expanded}
         onClick={() => setIsOpen((v) => !v)}
         className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-slate-300 hover:bg-slate-800/40 transition-colors"
       >
@@ -87,9 +115,11 @@ export default function TextShare({ messages, onSendText, onDismissMessage }) {
                       : 'bg-[#0b0f17] border-slate-800 text-slate-200'
                   }`}
                 >
-                  <p className="whitespace-pre-wrap break-all leading-relaxed flex-1 text-[11px] sm:text-xs">
-                    {msg.text}
-                  </p>
+                  <div className="min-w-0 flex-1">
+                    <small className="text-slate-400">{msg.direction === 'incoming' ? 'Received' : 'You'}</small>
+                    <p className="whitespace-pre-wrap break-all leading-relaxed">{msg.text}</p>
+                    {webLink(msg.text) && <a href={webLink(msg.text)} rel="noopener noreferrer" target="_blank" className="inline-flex items-center gap-2 text-sky-400"><FiExternalLink/>Open link</a>}
+                  </div>
                   <div className="flex items-center space-x-1 shrink-0">
                     <button
                       type="button"
@@ -119,11 +149,14 @@ export default function TextShare({ messages, onSendText, onDismissMessage }) {
             </div>
           )}
 
+          {notice && <p role="status" className="text-xs text-slate-400">{notice}</p>}
           <form onSubmit={handleSubmit} className="flex items-center space-x-2">
-            <input
-              type="text"
+            <button type="button" title="Paste clipboard" aria-label="Paste clipboard" className="icon-btn shrink-0" onClick={paste}><FiClipboard/></button>
+            <textarea ref={field} rows={2} onKeyDown={e => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) handleSubmit(e);
+            }}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {setDraft(e.target.value);setNotice('');}}
               placeholder="Paste a link or note to send…"
               aria-label="Text or link to send"
               className="flex-1 min-w-0 bg-[#0b0f17] border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500"

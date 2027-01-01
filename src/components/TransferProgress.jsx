@@ -31,6 +31,7 @@ function formatEta(remainingBytes, speedMBps) {
 export default function TransferProgress({
   transfers,
   onPause,
+  onRetry,
   onResume,
   onCancel,
   onClearCompleted,
@@ -49,9 +50,9 @@ export default function TransferProgress({
   const overallEta = formatEta(totalBytesAll - transferredBytesAll, speedMbps);
 
   return (
-    <div className="w-full max-w-md mx-auto space-y-3">
+    <div className="w-full max-w-2xl mx-auto space-y-3">
       {/* Header Row */}
-      <div className="flex items-center justify-between text-xs font-medium text-slate-400 px-1">
+      <div className="flex flex-wrap gap-2 items-center justify-between text-xs font-medium text-slate-400 px-1">
         <span>Transfers ({transfers.length})</span>
         <div className="flex items-center space-x-2">
           {speedMbps > 0 && (
@@ -76,7 +77,7 @@ export default function TransferProgress({
       {/* Aggregate Batch Progress Bar (3+ transfers) */}
       {transfers.length >= 3 && (
         <div className="bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3.5 space-y-2 shadow-lg">
-          <div className="flex items-center justify-between text-[11px]">
+          <div className="flex flex-wrap gap-2 items-center justify-between text-[11px]">
             <span className="text-slate-300 font-medium">
               Batch Progress • {doneCount} / {transfers.length} done
             </span>
@@ -84,7 +85,7 @@ export default function TransferProgress({
               {overallPercent}%{overallEta ? ` • ${overallEta}` : ''}
             </span>
           </div>
-          <div className="w-full bg-[#0b0f17] rounded-full h-1.5 overflow-hidden border border-slate-800/80">
+          <div className="w-full bg-[#0b0f17] rounded-full h-2 overflow-hidden border border-slate-800/80">
             <div
               className={`h-full transition-all duration-200 ${
                 doneCount === transfers.length ? 'bg-emerald-500' : 'bg-sky-500'
@@ -96,10 +97,10 @@ export default function TransferProgress({
       )}
 
       {/* Individual Transfer Cards */}
-      <div className="space-y-3 max-h-96 overflow-y-auto pr-1 custom-scrollbar">
+      <div className="transfer-list space-y-3 max-h-96 overflow-y-auto pr-1 custom-scrollbar">
         {transfers.map((item) => {
           const isUpload = item.direction === 'upload';
-          const isCompleted = !item.isCanceled && Boolean(item.isCompleted || item.progressPercent >= 100);
+          const isCompleted = !item.isCanceled && Boolean(item.isCompleted);
 
           const totalBytesNum = item.size || item.totalBytes || 0;
           const movedBytesNum = isUpload ? (item.sentBytes || 0) : (item.receivedBytes || 0);
@@ -113,10 +114,11 @@ export default function TransferProgress({
 
           const statusText = item.isCanceled
             ? (item.error || 'Canceled')
+            : item.stage ? item.stage
             : item.isPaused
             ? 'Paused'
             : isCompleted
-            ? (isUpload ? 'Sent' : 'Received')
+            ? (isUpload ? 'Delivered' : 'Received')
             : (isUpload ? 'Sending' : 'Receiving');
 
           return (
@@ -125,8 +127,8 @@ export default function TransferProgress({
               className="bg-[#121824]/95 sm:bg-[#121824]/90 sm:backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 sm:p-5 space-y-3 shadow-xl"
             >
               {/* File Title & Direction */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2.5 truncate pr-3">
+              <div className="transfer-line flex items-center justify-between">
+                <div className="flex items-center space-x-2.5 min-w-0 pr-3">
                   <div className={`p-1.5 rounded-xl shrink-0 ${
                     isCompleted
                       ? 'bg-emerald-500/10 text-emerald-400'
@@ -142,19 +144,22 @@ export default function TransferProgress({
                       <FiArrowDownLeft className="w-3.5 h-3.5" />
                     )}
                   </div>
-                  <div className="truncate">
-                    <h4 className="text-xs font-medium text-slate-200 truncate">
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-semibold text-slate-200 truncate">
                       {item.path || item.name || 'Transferring File...'}
                     </h4>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 whitespace-normal">
                       {sizeLabel} • {statusText}{itemEta ? ` • ${itemEta}` : ''}
                     </p>
                   </div>
                 </div>
 
                 {/* Controls & Download Actions */}
-                <div className="flex items-center space-x-2 shrink-0">
-                  {!isCompleted && !item.isCanceled && (
+                <div className="transfer-controls flex items-center space-x-2 shrink-0">
+                  {isUpload && item.isCanceled && item.error !== 'Declined by recipient' && (
+                    <button className="action" onClick={() => onRetry(item.fileId)}>Retry</button>
+                  )}
+                  {!isCompleted && !item.stage && !item.isCanceled && (
                     <>
                       {item.isPaused ? (
                         <button
@@ -217,7 +222,7 @@ export default function TransferProgress({
                   {isCompleted && isUpload && (
                     <div className="flex items-center space-x-1 px-2.5 py-1 bg-emerald-500/10 text-emerald-400 rounded-xl text-xs font-medium border border-emerald-500/20 shadow-sm">
                       <FiCheck className="w-3.5 h-3.5" />
-                      <span>Sent</span>
+                      <span>{item.savedToDisk ? 'Saved by peer' : 'Received by peer'}</span>
                     </div>
                   )}
                 </div>
@@ -225,7 +230,7 @@ export default function TransferProgress({
 
               {/* Progress Bar */}
               <div className="space-y-1">
-                <div className="w-full bg-[#0b0f17] rounded-full h-1.5 overflow-hidden border border-slate-800/80">
+                <div className="w-full bg-[#0b0f17] rounded-full h-2 overflow-hidden border border-slate-800/80">
                   <div
                     className={`h-full transition-all duration-200 ${
                       item.isCanceled
@@ -238,7 +243,7 @@ export default function TransferProgress({
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-[10px] text-slate-500">
+                <div className="flex flex-wrap gap-2 items-center justify-between text-[10px] text-slate-500">
                   <span>
                     {item.isCanceled
                       ? (item.error || 'Canceled')

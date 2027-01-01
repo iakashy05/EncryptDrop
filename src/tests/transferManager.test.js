@@ -253,7 +253,8 @@ describe('EncryptDrop High-Speed Transfer Logic Unit Tests', () => {
       combined.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    expect(combined).toEqual(original);
+    // Native byte comparison avoids building a huge assertion tree for each byte.
+    expect(Buffer.from(combined).equals(Buffer.from(original))).toBe(true);
   });
 
   it('should purge RAM buffers, abort open writables, and revoke download URLs on clear()', () => {

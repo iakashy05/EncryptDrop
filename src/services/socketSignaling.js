@@ -25,21 +25,26 @@ class SocketSignalingService {
 
     this.socket = io(serverUrl, {
       transports: ['websocket', 'polling'],
+      tryAllTransports: true,
       autoConnect: true
     });
 
     this.socket.on('connect', () => {
-      console.log('[EncryptDrop Signaling] Socket connected:', this.socket.id);
       if (this.sessionId) {
         if (this.isHost) {
-          this.socket.emit('create-room', { sessionId: this.sessionId });
+          this.socket.emit('create-room', { sessionId: this.sessionId, resumeKey: this.resumeKey });
         } else {
           this.socket.emit('join-room', { sessionId: this.sessionId });
         }
       }
     });
 
-    this.socket.on('room-created', (data) => this._emitEvent('room-created', data));
+    this.socket.on('connect_error', () => this._emitEvent('unavailable'));
+    this.socket.on('disconnect', () => this._emitEvent('unavailable'));
+    this.socket.on('room-created', ({ resumeKey, ...data }) => {
+      this.resumeKey = resumeKey;
+      this._emitEvent('room-created', data);
+    });
     this.socket.on('room-joined', (data) => this._emitEvent('room-joined', data));
     this.socket.on('peer-joined', (data) => this._emitEvent('peer-joined', data));
     this.socket.on('signal', (data) => this._emitEvent('signal', data));
@@ -50,7 +55,7 @@ class SocketSignalingService {
   createRoom(sessionId) {
     this.sessionId = sessionId;
     this.isHost = true;
-    if (this.socket) {
+    if (this.socket?.connected) {
       this.socket.emit('create-room', { sessionId });
     }
   }
@@ -58,7 +63,7 @@ class SocketSignalingService {
   joinRoom(sessionId) {
     this.sessionId = sessionId;
     this.isHost = false;
-    if (this.socket) {
+    if (this.socket?.connected) {
       this.socket.emit('join-room', { sessionId });
     }
   }
@@ -84,6 +89,8 @@ class SocketSignalingService {
 
   disconnect() {
     if (this.socket) {
+      this.resumeKey = null;
+      this.socket.removeAllListeners();
       this.socket.disconnect();
       this.socket = null;
       this.sessionId = null;

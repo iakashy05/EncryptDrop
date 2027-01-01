@@ -54,8 +54,22 @@ export async function createWritableInDirectory(rootDirHandle, relativePath) {
     currentDir = await currentDir.getDirectoryHandle(folderName, { create: true });
   }
 
-  const fileHandle = await currentDir.getFileHandle(fileName, { create: true });
-  return fileHandle.createWritable();
+  // Directory selection does not give a per-file overwrite prompt.
+  const dot = fileName.lastIndexOf('.');
+  const base = dot > 0 ? fileName.slice(0, dot) : fileName;
+  const extension = dot > 0 ? fileName.slice(dot) : '';
+  for (let index = 0; index < 10000; index++) {
+    const candidate = index ? base + ' (' + index + ')' + extension : fileName;
+    try {
+      await currentDir.getFileHandle(candidate);
+    } catch (error) {
+      if (error.name === 'TypeMismatchError') continue;
+      if (error.name !== 'NotFoundError') throw error;
+      const handle = await currentDir.getFileHandle(candidate, { create: true });
+      return handle.createWritable();
+    }
+  }
+  throw new Error('Could not find an unused filename');
 }
 
 /**
@@ -71,12 +85,12 @@ export async function prepareStreamTargets(files) {
     return { mode: 'ram', writables: null };
   }
 
+  const writables = new Map();
   const multiOrFolder = isNestedOrMultiFile(files);
 
   try {
     if (multiOrFolder && supportsDirectoryPicker()) {
       const rootDir = await window.showDirectoryPicker({ mode: 'readwrite' });
-      const writables = new Map();
       for (const fileMeta of files) {
         const targetPath = fileMeta.path || fileMeta.name;
         const writable = await createWritableInDirectory(rootDir, targetPath);
@@ -91,11 +105,11 @@ export async function prepareStreamTargets(files) {
       const suggestedName = safeSegments[safeSegments.length - 1];
       const fileHandle = await window.showSaveFilePicker({ suggestedName });
       const writable = await fileHandle.createWritable();
-      const writables = new Map();
       writables.set(fileMeta.fileId, writable);
       return { mode: 'disk', writables };
     }
   } catch (err) {
+    await Promise.allSettled([...writables.values()].map(stream => stream.abort()));
     if (err?.name === 'AbortError') {
       return { mode: 'aborted', writables: null };
     }

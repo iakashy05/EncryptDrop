@@ -2,6 +2,7 @@
  * EncryptDrop Signaling Server (RAM-Only / Zero-DB)
  * Relays WebRTC SDP offers, answers, and ICE candidates between peers.
  */
+import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
@@ -9,13 +10,26 @@ import { Server } from 'socket.io';
 const app = express();
 const httpServer = createServer(app);
 
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim())
-  : '*';
+const production = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
+const originSetting = process.env.CORS_ORIGIN?.trim();
+const allowedOrigins = originSetting && originSetting !== '*'
+  ? originSetting.split(',').map(o => o.trim().replace(/\/$/, '')).filter(Boolean)
+  : production ? ['https://encrypt-drop.vercel.app'] : '*';
+
+function acceptsOrigin(origin) {
+  return allowedOrigins === '*' || allowedOrigins.includes(origin);
+}
+app.disable('x-powered-by');
+app.get('/healthz', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ok:true, revision: process.env.RENDER_GIT_COMMIT?.slice(0, 12)});
+});
 
 // Basic CORS for /api/ice-servers
 app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
+  if (!acceptsOrigin(origin)) return res.sendStatus(403);
+  res.vary('Origin');
+  res.setHeader('Cache-Control', 'no-store');
   if (allowedOrigins === '*') {
     res.setHeader('Access-Control-Allow-Origin', '*');
   } else if (origin && allowedOrigins.includes(origin)) {
@@ -48,7 +62,7 @@ app.get('/api/ice-servers', async (req, res) => {
   if (process.env.METERED_APP_DOMAIN && process.env.METERED_API_KEY) {
     try {
       const meteredUrl = `https://${process.env.METERED_APP_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
-      const response = await fetch(meteredUrl);
+      const response = await fetch(meteredUrl, { signal: AbortSignal.timeout(2300) });
       if (response.ok) {
         const dynamicServers = await response.json();
         if (Array.isArray(dynamicServers)) {
@@ -56,7 +70,7 @@ app.get('/api/ice-servers', async (req, res) => {
         }
       }
     } catch (err) {
-      console.warn('[EncryptDrop Signaling] Failed to fetch Metered TURN creds:', err.message);
+      console.warn('[EncryptDrop Signaling] Failed to fetch Metered TURN creds');
     }
   }
 
@@ -64,6 +78,7 @@ app.get('/api/ice-servers', async (req, res) => {
 });
 
 const io = new Server(httpServer, {
+  allowRequest: (request, done) => done(null, acceptsOrigin(request.headers.origin)),
   cors: {
     origin: allowedOrigins,
     methods: ['GET', 'POST']
@@ -81,21 +96,55 @@ function isValidSessionId(sessionId) {
 
 // Rooms state in RAM only: Map<sessionId, Set<socketId>>
 const activeRooms = new Map();
+// Keep the host seat reserved while its signaling socket reconnects.
+const hosts = new Map();
 // Grace period timers for temporary disconnects: Map<sessionId, NodeJS.Timeout>
 const roomGraceTimers = new Map();
+const invitationLifetime = Number(process.env.ROOM_TTL_MS) || 10 * 60 * 1000;
+
+function removeRoom(sessionId) {
+  clearTimeout(hosts.get(sessionId)?.timer);
+  clearTimeout(roomGraceTimers.get(sessionId));
+  roomGraceTimers.delete(sessionId);
+  hosts.delete(sessionId);
+  activeRooms.delete(sessionId);
+  io.in(sessionId).socketsLeave(sessionId);
+}
+
+function expireRoom(sessionId) {
+  io.to(sessionId).emit('room-error', { message: 'This invitation expired. Create a new room to continue.' });
+  removeRoom(sessionId);
+}
 
 io.on('connection', (socket) => {
-  console.log(`[EncryptDrop Signaling] Client connected: ${socket.id}`);
+  // Limit room churn while allowing ICE candidates during negotiation.
+  let windowStart = Date.now(), joins = 0, messages = 0;
+  socket.use(([event], next) => {
+    if (Date.now() - windowStart > 60000) {
+      windowStart = Date.now();
+      joins = messages = 0;
+    }
+    if (++messages > 1000) return socket.disconnect(true);
+    if (event === 'create-room' || event === 'join-room') {
+      if (++joins > 30 || socket.rooms.size > 1) {
+        socket.emit('room-error', {message: 'Reconnect to start a new room.'});
+        return;
+      }
+    }
+    next();
+  });
 
   // 1. Create or Host a Session Room
-  socket.on('create-room', ({ sessionId } = {}) => {
+  socket.on('create-room', ({ sessionId, resumeKey } = {}) => {
     if (!isValidSessionId(sessionId)) {
       socket.emit('room-error', { message: 'Invalid session ID format.' });
       return;
     }
 
     const existingRoom = activeRooms.get(sessionId);
-    if (existingRoom && existingRoom.size >= 2 && !existingRoom.has(socket.id)) {
+    const previous = hosts.get(sessionId);
+    const resuming = previous && previous.key === resumeKey && !existingRoom.has(previous.id);
+    if (existingRoom?.size && previous?.id !== socket.id && !resuming) {
       socket.emit('room-error', { message: 'Session room is already in use.' });
       return;
     }
@@ -110,6 +159,11 @@ io.on('connection', (socket) => {
       activeRooms.set(sessionId, new Set());
     }
     activeRooms.get(sessionId).add(socket.id);
+    const key = resuming ? previous.key : randomUUID();
+    const expiresAt = previous ? previous.expiresAt : Date.now() + invitationLifetime;
+    clearTimeout(previous?.timer);
+    const timer = expiresAt ? setTimeout(() => expireRoom(sessionId), Math.max(0, expiresAt - Date.now())) : null;
+    hosts.set(sessionId, { id: socket.id, key, expiresAt, timer });
 
     // If there was a grace period timer running for this room, cancel it
     if (roomGraceTimers.has(sessionId)) {
@@ -117,8 +171,7 @@ io.on('connection', (socket) => {
       roomGraceTimers.delete(sessionId);
     }
 
-    socket.emit('room-created', { sessionId, peerId: socket.id });
-    console.log(`[EncryptDrop Signaling] Room created/re-registered: ${sessionId} by ${socket.id}`);
+    socket.emit('room-created', { sessionId, peerId: socket.id, resumeKey: key, remainingMs: expiresAt ? Math.max(0, expiresAt - Date.now()) : null });
   });
 
   // 2. Join an Existing Session Room
@@ -129,29 +182,37 @@ io.on('connection', (socket) => {
     }
 
     const room = activeRooms.get(sessionId);
-    if (!room || room.size === 0) {
+    if (!room?.has(hosts.get(sessionId)?.id)) {
       socket.emit('room-error', { message: 'Session ID not found or expired.' });
       return;
     }
 
+    const host = hosts.get(sessionId);
+    if (host.expiresAt && host.expiresAt <= Date.now()) {
+      expireRoom(sessionId);
+      socket.emit('room-error', { message: 'This invitation expired. Ask for a new one.' });
+      return;
+    }
     // Cancel any pending grace timer since peer is reconnecting
     if (roomGraceTimers.has(sessionId)) {
       clearTimeout(roomGraceTimers.get(sessionId));
       roomGraceTimers.delete(sessionId);
     }
 
-    if (room.size >= 2 && !room.has(socket.id)) {
+    if (room.has(socket.id)) return;
+    if (room.size >= 2) {
       socket.emit('room-error', { message: 'Session room is full (Max 2 peers allowed).' });
       return;
     }
 
     socket.join(sessionId);
     room.add(socket.id);
+    clearTimeout(host.timer);
+    host.expiresAt = null;
 
     // Notify existing peer in room to initiate WebRTC SDP offer
     socket.to(sessionId).emit('peer-joined', { peerId: socket.id });
     socket.emit('room-joined', { sessionId, peerId: socket.id });
-    console.log(`[EncryptDrop Signaling] Peer ${socket.id} joined room: ${sessionId}`);
   });
 
   // 3. Relay WebRTC Signal Payload (Offer, Answer, ICE Candidates)
@@ -176,8 +237,7 @@ io.on('connection', (socket) => {
     }
     socket.to(sessionId).emit('peer-left', { peerId: socket.id, explicit: true });
     if (activeRooms.has(sessionId)) {
-      activeRooms.delete(sessionId);
-      console.log(`[EncryptDrop Signaling] Room explicitly ended & purged: ${sessionId}`);
+      removeRoom(sessionId);
     }
   });
 
@@ -195,8 +255,7 @@ io.on('connection', (socket) => {
             // Notify remaining peer if socket didn't reconnect
             socket.to(sessionId).emit('peer-left', { peerId: socket.id, explicit: false });
             if (activeRooms.has(sessionId) && activeRooms.get(sessionId).size === 0) {
-              activeRooms.delete(sessionId);
-              console.log(`[EncryptDrop Signaling] Room purged after 60s grace timeout: ${sessionId}`);
+              removeRoom(sessionId);
             }
           }, 60000); // 60s grace period
           roomGraceTimers.set(sessionId, timer);
@@ -205,12 +264,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('disconnect', () => {
-    console.log(`[EncryptDrop Signaling] Client disconnected: ${socket.id}`);
-  });
 });
 
 const PORT = process.env.PORT || 3001;
-httpServer.listen(PORT, () => {
+httpServer.listen(Number(PORT), process.env.HOST, () => {
   console.log(`⚡ EncryptDrop Signaling Server running on http://localhost:${PORT}`);
 });

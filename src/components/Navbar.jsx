@@ -1,71 +1,42 @@
-import React from 'react';
-import { FiPower, FiWifiOff } from 'react-icons/fi';
+import React, { useEffect, useRef, useState } from 'react';
+import { FiMoon, FiSun, FiPower, FiX, FiHelpCircle } from 'react-icons/fi';
 
 export default function Navbar({ connectionState, isConnected, onEndSession }) {
-  return (
-    <header className="w-full bg-[#0b0f17]/95 sm:bg-[#0b0f17]/80 sm:backdrop-blur-md border-b border-slate-800/70 px-3 sm:px-8 py-2.5 sm:py-3 sticky top-0 z-40 shrink-0">
-      <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
-        {/* Brand Logo & Name */}
-        <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
-          <img
-            src="/logo.png"
-            alt="EncryptDrop Logo"
-            className="w-7 h-7 sm:w-9 sm:h-9 object-contain drop-shadow-sm transition-transform hover:scale-105 shrink-0"
-          />
-          <div className="min-w-0">
-            <h1 className="text-[13px] sm:text-base font-bold text-slate-100 tracking-tight leading-none truncate">
-              EncryptDrop
-            </h1>
-            <p className="text-[10px] sm:text-[11px] text-slate-400 font-medium pt-0.5 truncate">
-              Direct P2P Share
-            </p>
-          </div>
-        </div>
+  const help = useRef(null);
+  const [light, setLight] = useState(() => {
+    try {
+      const saved = localStorage.getItem('appearance');
+      if (saved) return saved === 'light';
+    } catch {}
+    return matchMedia('(prefers-color-scheme: light)').matches;
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    document.querySelector('meta[name="theme-color"]').content = light ? '#f4f7ff' : '#090d18';
+  }, [light]);
 
-        {/* Right Actions: Status & End Session */}
-        <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
-          {/* Connection Status Badge (Responsive text) */}
-          <div
-            className={`flex items-center space-x-1.5 sm:space-x-2 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium border transition-colors shadow-sm whitespace-nowrap ${
-              isConnected
-                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                : 'bg-amber-500/10 text-amber-400 border-amber-500/25'
-            }`}
-          >
-            {isConnected ? (
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-              </span>
-            ) : (
-              <FiWifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            )}
-            <span>
-              {isConnected ? (
-                <>
-                  <span className="hidden sm:inline">Peer Connected</span>
-                  <span className="sm:hidden">Connected</span>
-                </>
-              ) : (
-                connectionState || 'Disconnected'
-              )}
-            </span>
-          </div>
-
-          {/* End Session Button */}
-          {isConnected && (
-            <button
-              onClick={onEndSession}
-              className="flex items-center space-x-1 sm:space-x-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 text-[11px] sm:text-xs font-medium transition-all shadow-sm active:scale-95 whitespace-nowrap"
-              title="End Session & Reset"
-            >
-              <FiPower className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">End Session</span>
-              <span className="sm:hidden">End</span>
-            </button>
-          )}
-        </div>
-      </div>
-    </header>
-  );
+  return <header className="topline">
+    <div className="brand">
+      <img src="/mark.svg" width="38" height="38" alt=""/>EncryptDrop
+    </div>
+    <nav>
+      <button className="plain" aria-label="How it works" onClick={() => help.current.showModal()}><FiHelpCircle/><span className="hidden sm:inline">How it works</span></button>
+      <button className="icon-btn" aria-label={light ? 'Use dark theme' : 'Use light theme'} onClick={() => {
+        setLight(!light);
+        try { localStorage.setItem('appearance', light ? 'dark' : 'light'); } catch {}
+      }}>{light ? <FiMoon/> : <FiSun/>}</button>
+      {isConnected && <button className="action end" onClick={onEndSession}><FiPower/> End<span className="hidden sm:inline">session</span></button>}
+    </nav>
+    <dialog ref={help} className="panel help" aria-label="How it works">
+      <button className="icon-btn float-right" onClick={() => help.current.close()} aria-label="Close"><FiX/></button>
+      <h2>How it works</h2>
+      <ol className="list-decimal pl-5 space-y-4 my-6">
+        <li>Open EncryptDrop on both devices. You can rename your device and choose files before pairing.</li>
+        <li>Scan the first device’s QR code with your camera, open its link, or enter its code on the second device. Unused invitations expire in ten minutes. Only share with someone you trust.</li>
+        <li>Either device can send files, folders or text. Review the files, then select Send Files. Keep both pages open until delivery is confirmed.</li>
+      </ol>
+      <p>Rooms hold two devices. A server helps them connect. Encrypted transfers may use a relay when a direct connection is unavailable.</p>
+      <p className="mt-4">Status · {connectionState}</p>
+    </dialog>
+  </header>;
 }

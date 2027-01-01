@@ -1,0 +1,42 @@
+{
+  "platform": "win32",
+  "browser": "161.0.8219.4",
+  "firstRunIsWarmup": true,
+  "rows": [
+    {
+      "mib": 1,
+      "ms": 69,
+      "mibPerSecond": 14.49
+    },
+    {
+      "mib": 8,
+      "ms": 2842,
+      "mibPerSecond": 2.81
+    },
+    {
+      "mib": 8,
+      "ms": 284,
+      "mibPerSecond": 28.17
+    },
+    {
+      "mib": 8,
+      "ms": 300,
+      "mibPerSecond": 26.67
+    },
+    {
+      "mib": 32,
+      "ms": 1138,
+      "mibPerSecond": 28.12
+    },
+    {
+      "mib": 32,
+      "ms": 1064,
+      "mibPerSecond": 30.08
+    },
+    {
+      "mib": 32,
+      "ms": 1301,
+      "mibPerSecond": 24.6
+    }
+  ]
+}

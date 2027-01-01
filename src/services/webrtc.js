@@ -279,6 +279,8 @@ export class WebRTCManager {
       this.dataChannel = null;
     }
     if (this.peerConnection) {
+      this.peerConnection.onconnectionstatechange = null;
+      this.peerConnection.onicecandidate = null;
       this.peerConnection.close();
       this.peerConnection = null;
     }

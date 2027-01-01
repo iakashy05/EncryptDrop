@@ -18,7 +18,7 @@ describe('EncryptDrop File System Streaming Helper Tests', () => {
     const mockFileHandle = { createWritable: vi.fn().mockResolvedValue(mockWritable) };
     const mockSubDir = {
       getDirectoryHandle: vi.fn(),
-      getFileHandle: vi.fn().mockResolvedValue(mockFileHandle)
+      getFileHandle: vi.fn().mockRejectedValueOnce(new DOMException("Missing", "NotFoundError")).mockResolvedValue(mockFileHandle)
     };
     const mockRootDir = {
       getDirectoryHandle: vi.fn().mockResolvedValue(mockSubDir),
@@ -32,4 +32,16 @@ describe('EncryptDrop File System Streaming Helper Tests', () => {
     expect(mockFileHandle.createWritable).toHaveBeenCalledTimes(1);
     expect(result).toBe(mockWritable);
   });
+});
+
+it('preserves existing files when saving a folder', async () => {
+  const existing = { createWritable: vi.fn() };
+  const writable = { close: vi.fn() };
+  const directory = { getFileHandle: vi.fn()
+    .mockResolvedValueOnce(existing)
+    .mockRejectedValueOnce(new DOMException('Missing', 'NotFoundError'))
+    .mockResolvedValueOnce({ createWritable: () => writable }) };
+  expect(await createWritableInDirectory(directory, 'project.zip')).toBe(writable);
+  expect(existing.createWritable).not.toHaveBeenCalled();
+  expect(directory.getFileHandle).toHaveBeenLastCalledWith('project (1).zip', {create:true});
 });

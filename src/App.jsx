@@ -5,7 +5,9 @@ import FileSelector from './components/FileSelector';
 import TransferProgress from './components/TransferProgress';
 import TextShare from './components/TextShare';
 import Footer from './components/Footer';
-import { FiDownload } from 'react-icons/fi';
+import Device from './components/Device';
+import { deviceKind, deviceName } from './services/sharing';
+import { FiDownload, FiShield } from 'react-icons/fi';
 
 import { signalingService } from './services/socketSignaling';
 import { WebRTCManager } from './services/webrtc';
@@ -43,12 +45,17 @@ function formatBytes(bytes) {
 }
 
 export default function App() {
+  const [recoveredFiles, setRecoveredFiles] = useState([]);
+  const [name, setName] = useState(deviceName);
+  const localName = useRef(name);
+  const [peer, setPeer] = useState(null);
+  const [expiresAt, setExpiresAt] = useState(0);
   const [sessionId, setSessionId] = useState('');
   const [pairingUrl, setPairingUrl] = useState('');
   const [isConnected, setIsConnected] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [joinError, setJoinError] = useState('');
-  const [connectionState, setConnectionState] = useState('Disconnected');
+  const [connectionState, setConnectionState] = useState('Preparing room');
   const [transfers, setTransfers] = useState([]);
   const [speedMbps, setSpeedMbps] = useState(0);
 
@@ -78,7 +85,16 @@ export default function App() {
     }, 3500);
   }, []);
 
+  const rename = (next) => {
+    setName(next);
+    localName.current = next;
+    try { localStorage.setItem('encryptdrop_name', next); } catch {}
+    if (isConnected) transferManagerRef.current.sendDevice(next, deviceKind());
+  };
+  const thisDevice = <Device kind={deviceKind()} name={name} onRename={rename}/>;
+
   const handleClearCompleted = useCallback(() => {
+    transferManagerRef.current?.clearFinished();
     setTransfers((prev) => prev.filter((t) => !t.isCompleted && !t.isCanceled));
   }, []);
 
@@ -89,24 +105,23 @@ export default function App() {
     }
   }, []);
 
-  // Save active session to localStorage (survives Android OS killing/reloading the PWA during file pick)
+  // Save active session to sessionStorage (survives Android OS killing/reloading the PWA during file pick)
   const saveSessionToStorage = (sid, isHost) => {
     try {
       if (sid) {
-        localStorage.setItem('encryptdrop_active_session', JSON.stringify({
+        sessionStorage.setItem('encryptdrop_active_session', JSON.stringify({
           sessionId: sid,
           isHost: !!isHost,
           savedAt: Date.now()
         }));
       }
     } catch (err) {
-      console.warn('[EncryptDrop] Could not write session to localStorage:', err);
+      console.warn('[EncryptDrop] Could not write session to sessionStorage:', err);
     }
   };
 
   const clearSessionFromStorage = () => {
     try {
-      localStorage.removeItem('encryptdrop_active_session');
       sessionStorage.removeItem('encryptdrop_active_session');
     } catch (err) {
       console.warn('[EncryptDrop] Could not clear session storage:', err);
@@ -117,6 +132,7 @@ export default function App() {
   const handleHostSession = useCallback(async (existingId = null) => {
     setIsJoining(false);
     setJoinError('');
+    setExpiresAt(0);
     const newSessionId = existingId || generateSessionCode();
     setSessionId(newSessionId);
 
@@ -162,6 +178,9 @@ export default function App() {
     setIsJoining(false);
     setJoinError('');
     clearSessionFromStorage();
+    if (signalingService.isHost && signalingService.socket?.connected) {
+      signalingService.socket.emit('end-session', { sessionId: signalingService.sessionId });
+    }
     if (webrtcRef.current) webrtcRef.current.close();
     signalingService.disconnect();
     window.history.replaceState(null, '', window.location.pathname);
@@ -190,40 +209,27 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const sessionParam = params.get('session');
 
-    // Capture incoming PWA OS Share Target text/url
-    const sharedParts = [
-      params.get('shared_title'),
-      params.get('shared_text'),
-      params.get('shared_url')
-    ].filter(Boolean);
-    if (sharedParts.length > 0) {
-      setPendingSharedText(sharedParts.join('\n'));
-    }
-
-    // Capture incoming PWA OS Share Target files cached by sw.js
-    if (params.get('shared') === '1' && typeof caches !== 'undefined') {
+    const handoff = new URLSearchParams(location.hash.slice(1)).get('share');
+    if (handoff) {
+      history.replaceState(null, '', location.pathname);
+      const key = 'encryptdrop-share-v2-' + handoff;
       (async () => {
+        if (!/^\d{13}-[a-f0-9-]{36}$/.test(handoff)) throw new Error('Invalid share');
         try {
-          const cache = await caches.open('encryptdrop-share-target-v1');
-          const manifestRes = await cache.match('/__shared_manifest__');
-          if (!manifestRes) return;
-          const manifest = await manifestRes.json();
+          const cache = await caches.open(key);
+          const { files, text } = await (await cache.match('/manifest')).json();
           const restored = [];
-          for (const entry of manifest) {
-            const fileRes = await cache.match(entry.key);
-            if (!fileRes) continue;
-            const blob = await fileRes.blob();
-            restored.push(new File([blob], entry.name, { type: entry.type || blob.type }));
+          for (const entry of files) {
+            const blob = await (await cache.match(entry.key)).blob();
+            restored.push(new File([blob], entry.name, {type: entry.type}));
           }
-          await caches.delete('encryptdrop-share-target-v1');
-          if (restored.length > 0) {
-            setPendingSharedFiles(restored);
-            showToast(`${restored.length} shared file${restored.length > 1 ? 's' : ''} ready to send`, 'info');
-          }
-        } catch (err) {
-          console.warn('[PWA] Could not load shared files:', err);
+          setPendingSharedFiles(restored);
+          setPendingSharedText(text);
+          showToast('Share ready. Review it before sending.');
+        } finally {
+          await caches.delete(key);
         }
-      })();
+      })().catch(() => showToast('Unable to open this share. Please share again.', 'error'));
     }
 
     // 1. Direct QR scan or shared link in URL
@@ -233,15 +239,13 @@ export default function App() {
       return;
     }
 
-    // 2. Reconnection memory from localStorage (survives page refresh & Android low-memory reloads)
+    // 2. Reconnection memory from sessionStorage (survives page refresh & Android low-memory reloads)
     try {
       const stored =
-        localStorage.getItem('encryptdrop_active_session') ||
         sessionStorage.getItem('encryptdrop_active_session');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (parsed.sessionId && Date.now() - (parsed.savedAt || 0) < 10 * 60 * 1000) {
-          console.log('[EncryptDrop App] Auto-reconnecting restored session:', parsed.sessionId);
           if (parsed.isHost) {
             handleHostSession(parsed.sessionId);
             return;
@@ -271,26 +275,6 @@ export default function App() {
       releaseWakeLock();
     };
   }, [transfers]);
-
-  // Auto-deliver any pending PWA shared text/files once connected
-  useEffect(() => {
-    if (!isConnected || !transferManagerRef.current) return;
-    if (pendingSharedText) {
-      const sent = transferManagerRef.current.sendTextMessage(pendingSharedText);
-      if (sent) {
-        setMessages((prev) => [...prev, sent]);
-        showToast('Shared text sent!', 'success');
-      }
-      setPendingSharedText('');
-    }
-    if (pendingSharedFiles.length > 0) {
-      const files = pendingSharedFiles;
-      setPendingSharedFiles([]);
-      transferManagerRef.current.requestSendFiles(files).catch((err) => {
-        console.error('[EncryptDrop App] Error sending shared files:', err);
-      });
-    }
-  }, [isConnected, pendingSharedText, pendingSharedFiles, showToast]);
 
   // Attempt ICE restart when returning from mobile file picker or background tab
   useEffect(() => {
@@ -322,6 +306,8 @@ export default function App() {
       disconnectTimerRef.current = null;
     }
 
+    signalingService.disconnect();
+    setConnectionState(isHost ? 'Preparing room' : 'Connecting…');
     // Clear previous connections
     if (webrtcRef.current) webrtcRef.current.close();
     isHostRef.current = isHost;
@@ -335,6 +321,11 @@ export default function App() {
     // Dynamically connect to signaling server (Vercel env or local host IP fallback)
     const hostname = window.location.hostname || 'localhost';
     const signalingUrl = import.meta.env.VITE_SIGNALING_URL || `http://${hostname}:3001`;
+    if (location.protocol === 'https:' && !signalingUrl.startsWith('https://')) {
+      setConnectionState('Connection failed');
+      setJoinError('The pairing service needs an HTTPS address. Contact the site operator.');
+      return;
+    }
     signalingService.connect(signalingUrl);
 
     // Fetch ICE / TURN servers from signaling server so mobile SIM <-> Wi-Fi works seamlessly
@@ -359,9 +350,26 @@ export default function App() {
     // Guard against overlapping initP2P calls
     if (webrtcRef.current !== webrtc) return;
 
-    webrtc.initPeerConnection((candidate) => {
-      signalingService.sendSignal({ type: 'candidate', candidate });
-    }, iceServers);
+    const fail = (message) => {
+      if (webrtcRef.current !== webrtc || isConnectedRef.current) return;
+      clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = null;
+      setJoinError(message);
+      setConnectionState('Connection failed');
+    };
+    const startDeadline = () => {
+      clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = setTimeout(() => fail('Connection timed out. Check both devices and try again.'), 30000);
+    };
+    if (!window.RTCPeerConnection) return fail('This browser does not support WebRTC. Try a recent browser.');
+    startDeadline();
+    try {
+      webrtc.initPeerConnection((candidate) => {
+        if (webrtcRef.current === webrtc) signalingService.sendSignal({ type: 'candidate', candidate });
+      }, iceServers);
+    } catch {
+      return fail('Could not start WebRTC. Check your browser settings and retry.');
+    }
 
     if (isHost) {
       signalingService.createRoom(roomSessionId);
@@ -370,22 +378,44 @@ export default function App() {
     }
 
     // Signaling Callbacks
+    signalingService.on('unavailable', () => fail('The pairing service is unavailable. Check your connection and retry.'));
+    signalingService.on('room-created', ({ remainingMs }) => {
+      setExpiresAt(remainingMs == null ? 0 : Date.now() + remainingMs);
+      if (isConnectedRef.current) return;
+      clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = null;
+      setJoinError('');
+      setConnectionState('Waiting for device');
+    });
     signalingService.on('room-error', ({ message }) => {
-      console.warn('[EncryptDrop App] Room error from signaling:', message);
-      setJoinError(message || 'Room not found or expired.');
-      setConnectionState('Error');
+      if (message?.startsWith('This invitation expired')) clearSessionFromStorage();
+      if (isHost && message?.includes('already in use') && !isConnectedRef.current) {
+        handleHostSession();
+        return;
+      }
+      fail(message?.includes('full') ? 'This room is full. Ask the sender for a new code.' : message);
     });
 
     signalingService.on('room-joined', () => {
+      if (isConnectedRef.current) return;
+      setJoinError('');
+      startDeadline();
       console.log('[EncryptDrop App] Joined signaling room, waiting for peer...');
       setConnectionState('Connecting to Peer...');
     });
 
     signalingService.on('peer-joined', async () => {
       console.log('[EncryptDrop App] Peer joined room! Creating SDP offer...');
+      if (isConnectedRef.current) return;
+      setConnectionState('Connecting…');
+      startDeadline();
       webrtc.createDataChannel('encryptdrop-data');
-      const offer = await webrtc.createOffer();
-      signalingService.sendSignal({ type: 'offer', offer });
+      try {
+        const offer = await webrtc.createOffer();
+        if (webrtcRef.current === webrtc) signalingService.sendSignal({ type: 'offer', offer });
+      } catch {
+        fail('Could not start pairing. Please try again.');
+      }
     });
 
     signalingService.on('peer-left', ({ explicit }) => {
@@ -395,18 +425,33 @@ export default function App() {
         return;
       }
       playDisconnectChime();
-      cleanupAndResetSession(true);
+      if (explicit) cleanupAndResetSession(true);
+      else interrupted();
     });
 
     signalingService.on('signal', async ({ signalData }) => {
       if (signalData.type === 'offer') {
         const answer = await webrtc.handleOfferAndCreateAnswer(signalData.offer);
-        signalingService.sendSignal({ type: 'answer', answer });
+        if (webrtcRef.current === webrtc) signalingService.sendSignal({ type: 'answer', answer });
       } else if (signalData.type === 'answer') {
         await webrtc.handleAnswer(signalData.answer);
       } else if (signalData.type === 'candidate') {
         await webrtc.addIceCandidate(signalData.candidate);
       }
+    });
+
+    const interrupted = () => {
+      if (webrtcRef.current !== webrtc) return;
+      const files = transferManager.interruptedFiles();
+      cleanupAndResetSession(true);
+      if (files.length) setRecoveredFiles(files);
+      showToast(files.length ? 'Connection lost. Pair again to resend unfinished files.' : 'Connection lost. Share a new code to reconnect.', 'error');
+    };
+    transferManager.on('recovered', () => {
+      if (webrtcRef.current !== webrtc) return;
+      clearTimeout(disconnectTimerRef.current);
+      disconnectTimerRef.current = null;
+      setConnectionState('Connected');
     });
 
     // WebRTC Events
@@ -417,6 +462,8 @@ export default function App() {
         disconnectTimerRef.current = null;
       }
       isConnectedRef.current = true;
+      transferManager.releaseQueue();
+      transferManager.sendDevice(localName.current, deviceKind());
       setIsConnected(true);
       setIsJoining(false);
       setJoinError('');
@@ -430,7 +477,7 @@ export default function App() {
     webrtc.on('channel-close', () => {
       console.log('[EncryptDrop App] DataChannel Closed.');
       playDisconnectChime();
-      cleanupAndResetSession(true);
+      interrupted();
     });
 
     webrtc.on('connection-state', (state) => {
@@ -440,8 +487,19 @@ export default function App() {
           clearTimeout(disconnectTimerRef.current);
           disconnectTimerRef.current = null;
         }
-        setConnectionState('Connected');
-      } else if (state === 'disconnected') {
+        if (!isConnectedRef.current) startDeadline();
+        else {
+          transferManager.reconnect();
+          if (transferManager.blocked) disconnectTimerRef.current = setTimeout(interrupted, 30000);
+          else setConnectionState('Connected');
+        }
+      } else if (state === 'disconnected' || (state === 'failed' && isConnectedRef.current)) {
+        if (state === 'failed' && isHost && !document.hidden) {
+          webrtc.restartIce().then(offer => {
+            if (offer && webrtcRef.current === webrtc) signalingService.sendSignal({ type: 'offer', offer });
+          }).catch(() => {});
+        }
+        transferManager.interrupt();
         setConnectionState('Reconnecting...');
         if (!disconnectTimerRef.current) {
           // Longer 60s grace period so mobile users picking files aren't disconnected
@@ -454,21 +512,13 @@ export default function App() {
               }
               console.log('[EncryptDrop App] WebRTC reconnection grace period expired.');
               playDisconnectChime();
-              cleanupAndResetSession(true);
+              interrupted();
             }, 60000);
           };
           scheduleCleanup();
         }
       } else if (state === 'failed' || state === 'closed') {
-        if (state === 'failed' && isHostRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-          webrtc.restartIce()
-            .then((offer) => {
-              if (offer) signalingService.sendSignal({ type: 'offer', offer });
-            })
-            .catch(() => {});
-          setConnectionState('Reconnecting...');
-          return;
-        }
+        if (!isConnectedRef.current) return fail('Could not connect the devices. Try another network or retry.');
         if (disconnectTimerRef.current) {
           clearTimeout(disconnectTimerRef.current);
           disconnectTimerRef.current = null;
@@ -476,14 +526,13 @@ export default function App() {
         setConnectionState('Disconnected');
         if (isConnectedRef.current) {
           playDisconnectChime();
-          cleanupAndResetSession(true);
+          interrupted();
         }
       }
     });
 
     // App-Level Security: Transfer Approval Events
     transferManager.on('incoming-request', (data) => {
-      console.log('[EncryptDrop App] Received incoming transfer request:', data);
       setIncomingRequest(data);
     });
 
@@ -499,6 +548,7 @@ export default function App() {
               name: item.name,
               size: item.size,
               direction: 'upload',
+              stage: 'Awaiting approval',
               sentBytes: 0,
               totalBytes: item.size,
               progressPercent: 0,
@@ -549,6 +599,7 @@ export default function App() {
       );
     });
 
+    transferManager.on('device', setPeer);
     transferManager.on('text-message', (msg) => {
       setMessages((prev) => [...prev, msg]);
       showToast('New text message received', 'info');
@@ -584,11 +635,14 @@ export default function App() {
       ]);
     });
 
+    transferManager.on('stage', ({ fileId, stage }) => {
+      setTransfers(prev => prev.map(t => t.fileId === fileId ? { ...t, stage } : t));
+    });
     transferManager.on('file-complete', ({ fileId, downloadUrl, savedToDisk }) => {
       setTransfers((prev) =>
         prev.map((t) =>
           t.fileId === fileId
-            ? { ...t, isCompleted: true, progressPercent: 100, downloadUrl, savedToDisk: Boolean(savedToDisk) }
+            ? { ...t, isCompleted: true, stage: null, progressPercent: 100, downloadUrl, savedToDisk: Boolean(savedToDisk) }
             : t
         )
       );
@@ -612,12 +666,14 @@ export default function App() {
 
   // Send selected file list / folder
   const handleSendFiles = async (fileList) => {
-    if (!transferManagerRef.current || !isConnected) return;
+    if (!transferManagerRef.current || !isConnected) return false;
 
     try {
       await transferManagerRef.current.requestSendFiles(fileList);
+      return true;
     } catch (err) {
-      console.error('[EncryptDrop App] Error initiating file transfer:', err);
+      showToast(err.message || 'Unable to send files', 'error');
+      return false;
     }
   };
 
@@ -630,13 +686,18 @@ export default function App() {
 
     // Open File System Access save/directory picker inside the user click gesture
     const files = incomingRequest?.batchId === batchId ? incomingRequest.files : [];
+    const manager = transferManagerRef.current;
     const { mode, writables } = await prepareStreamTargets(files);
     if (mode === 'aborted') {
       // User dismissed the save dialog — keep approval modal open
       return;
     }
 
-    transferManagerRef.current.acceptTransfer(batchId, writables);
+    if (manager !== transferManagerRef.current || manager.pendingIncomingBatch?.batchId !== batchId) {
+      writables?.forEach(stream => stream.abort().catch(() => {}));
+      return;
+    }
+    manager.acceptTransfer(batchId, writables);
     setIncomingRequest(null);
   };
 
@@ -675,11 +736,12 @@ export default function App() {
   };
 
   const handleSendText = (text) => {
-    if (!transferManagerRef.current || !isConnected) return;
+    if (!transferManagerRef.current || !isConnected || connectionState !== 'Connected') return false;
     try {
       const sent = transferManagerRef.current.sendTextMessage(text);
       if (sent) {
         setMessages((prev) => [...prev, sent]);
+        return true;
       }
     } catch (err) {
       console.error('[EncryptDrop App] Error sending text:', err);
@@ -713,6 +775,9 @@ export default function App() {
     setIncomingRequest(null);
     setIsWaitingApproval(false);
     setToast(null);
+    setRecoveredFiles([]);
+    setPendingSharedText('');
+    setPeer(null);
     setMessages([]);
     setConnectionState('Disconnected');
     setTransfers([]);
@@ -734,20 +799,13 @@ export default function App() {
     cleanupAndResetSession(true);
   };
 
-  // Allow Escape key to decline the incoming transfer modal
+  const approval = useRef(null);
   useEffect(() => {
-    if (!incomingRequest) return;
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        handleRejectTransfer(incomingRequest.batchId);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    if (incomingRequest) approval.current?.showModal();
   }, [incomingRequest]);
 
   return (
-    <div className="min-h-[100dvh] doodle-bg text-slate-100 flex flex-col font-sans relative selection:bg-sky-500/20 overflow-x-hidden">
+    <div className="min-h-[100dvh] app-shell flex flex-col relative selection:bg-sky-500/20">
       <Navbar
         connectionState={connectionState}
         isConnected={isConnected}
@@ -755,7 +813,7 @@ export default function App() {
       />
 
       <main className="flex-1 flex flex-col justify-center items-center w-full px-3 sm:px-4 py-4 sm:py-10 z-10">
-        <div className="w-full max-w-md mx-auto flex flex-col items-center justify-center space-y-4 sm:space-y-6">
+        <div className="w-full workspace mx-auto flex flex-col items-center justify-center space-y-4 sm:space-y-6">
           {/* Reconnecting banner */}
           {connectionState === 'Reconnecting...' && (
             <div className="w-full p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-amber-300 text-xs flex items-center justify-center space-x-2">
@@ -766,8 +824,10 @@ export default function App() {
 
           {!isConnected && (
             <SessionPairing
+              connectionState={connectionState}
               sessionId={sessionId}
               pairingUrl={pairingUrl}
+              expiresAt={expiresAt}
               isJoining={isJoining}
               joinError={joinError}
               onHostSession={handleHostSession}
@@ -776,11 +836,22 @@ export default function App() {
             />
           )}
 
+          {isConnected && <div className="devices">
+            {thisDevice}
+            <strong role="status"><FiShield/>{connectionState}</strong>
+            <Device name={peer?.name || 'Other device'} kind={peer?.kind}/>
+          </div>}
+          {recoveredFiles.length > 0 && <div className="recovery" role="status">
+            <p>{recoveredFiles.length} unfinished file(s). Review before sending again from the start.</p>
+            <button className="action" onClick={() => setRecoveredFiles([])}>Dismiss</button>
+          </div>}
+          <FileSelector sharedFiles={pendingSharedFiles} onImport={() => setPendingSharedFiles([])} recoveredFiles={recoveredFiles} onRestore={() => setRecoveredFiles([])} device={thisDevice} onSendFiles={handleSendFiles} isConnected={isConnected}
+            disabled={isWaitingApproval || connectionState !== 'Connected'} />
           {isConnected && (
             <>
-              <FileSelector onSendFiles={handleSendFiles} isConnected={isConnected} />
-
               <TextShare
+                sharedText={pendingSharedText}
+                onImport={() => setPendingSharedText('')}
                 messages={messages}
                 onSendText={handleSendText}
                 onDismissMessage={handleDismissMessage}
@@ -795,6 +866,13 @@ export default function App() {
               )}
 
               <TransferProgress
+                onRetry={fileId => {
+                  if (isWaitingApproval || connectionState !== 'Connected') {
+                    showToast('Wait for pairing or approval before retrying.');
+                    return;
+                  }
+                  transferManagerRef.current.retryFile(fileId).catch(() => showToast('Unable to retry', 'error'));
+                }}
                 transfers={transfers}
                 onPause={handlePause}
                 onResume={handleResume}
@@ -828,13 +906,15 @@ export default function App() {
 
       {/* Quick Share / AirDrop Style Transfer Approval Modal */}
       {incomingRequest && (
-        <div
+        <dialog
+          ref={approval}
+          onCancel={() => handleRejectTransfer(incomingRequest.batchId)}
           role="dialog"
           aria-modal="true"
           aria-labelledby="incoming-transfer-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200"
+          className="approval"
         >
-          <div className="bg-[#121824]/95 backdrop-blur-md border border-slate-700/80 rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-2xl space-y-5">
+          <div className="bg-[#121824]/95 border border-slate-700/80 rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-2xl space-y-5">
             <div className="flex items-center space-x-3.5">
               <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                 <FiDownload className="w-6 h-6" />
@@ -850,14 +930,15 @@ export default function App() {
             <div className="max-h-44 overflow-y-auto space-y-2 pr-1 bg-[#0b0f17] p-3.5 rounded-xl border border-slate-800">
               {incomingRequest.files.map((f, idx) => (
                 <div key={idx} className="flex items-center justify-between text-xs py-1 first:pt-0 last:pb-0">
-                  <span className="text-slate-200 truncate max-w-[220px] font-medium">{f.name}</span>
+                  <span className="text-slate-200 min-w-0 break-all font-medium">{f.path || f.name}</span>
                   <span className="text-slate-500 font-mono text-[11px] shrink-0 ml-2">{formatBytes(f.size)}</span>
                 </div>
               ))}
             </div>
 
-            <div className="flex items-center space-x-3 pt-1">
+            <div className="approval-actions flex items-center gap-3 pt-1">
               <button
+                autoFocus
                 onClick={() => handleRejectTransfer(incomingRequest.batchId)}
                 className="flex-1 py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium rounded-xl transition-all active:scale-95 shadow-sm"
               >
@@ -871,7 +952,7 @@ export default function App() {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );
