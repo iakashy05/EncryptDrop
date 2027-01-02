@@ -926,7 +926,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-6 left-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-2xl border backdrop-blur-md animate-toast-in ${
+          className={`fixed inset-x-0 mx-auto z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-2xl border backdrop-blur-md animate-toast-in ${
             toast.tone === 'error'
               ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
               : toast.tone === 'success'
