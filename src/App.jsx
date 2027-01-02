@@ -13,6 +13,7 @@ import { signalingService } from './services/socketSignaling';
 import { WebRTCManager } from './services/webrtc';
 import { TransferManager } from './services/transferManager';
 import { acquireWakeLock, releaseWakeLock } from './services/wakeLock';
+import { groupTransfers } from './services/transferGroups';
 import { prepareStreamTargets, supportsDirectoryPicker } from './services/fileSystem';
 import {
   playConnectChime,
@@ -569,6 +570,8 @@ export default function App() {
             .filter((item) => !existingIds.has(item.fileId))
             .map((item) => ({
               fileId: item.fileId,
+              path: item.path,
+              groupId: files[0].fileId,
               name: item.name,
               size: item.size,
               direction: 'upload',
@@ -652,6 +655,7 @@ export default function App() {
         ...files.map((f) => ({
           ...f,
           archive,
+          groupId: files[0].fileId,
           direction: 'download',
           receivedBytes: 0,
           totalBytes: f.size,
@@ -958,12 +962,18 @@ export default function App() {
             </div>
 
             <div className="max-h-44 overflow-y-auto space-y-2 pr-1 bg-[#0b0f17] p-3.5 rounded-xl border border-slate-800">
-              {incomingRequest.files.map((f, idx) => (
-                <div key={idx} className="flex items-center justify-between text-xs py-1 first:pt-0 last:pb-0">
-                  <span className="text-slate-200 min-w-0 break-all font-medium">{f.path || f.name}</span>
-                  <span className="text-slate-500 font-mono text-[11px] shrink-0 ml-2">{formatBytes(f.size)}</span>
-                </div>
-              ))}
+              {groupTransfers(incomingRequest.files).map(row => {
+                const entry = f => <div key={f.fileId} className="flex items-center justify-between gap-2 text-xs py-1">
+                  <span className="min-w-0 break-all">{f.path || f.name}</span>
+                  <span className="shrink-0">{formatBytes(f.size)}</span>
+                </div>;
+                return row.file ? entry(row.file) : <details key={row.key}>
+                  <summary className="cursor-pointer break-all text-sm font-semibold py-2">
+                    {row.name} · {row.files.length} {row.files.length === 1 ? 'file' : 'files'}
+                  </summary>
+                  {row.files.map(entry)}
+                </details>;
+              })}
             </div>
 
             {hasFolder && <p className="text-xs text-slate-300">

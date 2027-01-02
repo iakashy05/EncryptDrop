@@ -295,3 +295,10 @@ button.qr {padding:0;background:white;cursor:zoom-in;grid-template-columns:minma
 }
 .recovery {display:flex;align-items:center;gap:12px;font-size:14px;max-width:100%;color:var(--muted)}
 .recovery p {min-width:0}
+
+.folder-transfer {padding:14px;border:1px solid var(--edge);border-radius:16px;background:var(--panel);color:var(--muted)}
+.folder-transfer > button {width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;text-align:left;min-height:44px}
+.folder-transfer > button svg {color:var(--blue);font-size:20px}
+.folder-transfer strong {color:var(--ink)}
+.folder-meter {margin:10px 0 7px;background:var(--edge);border-radius:8px;overflow:hidden}
+.folder-meter > div {height:7px;transition:width .2s}

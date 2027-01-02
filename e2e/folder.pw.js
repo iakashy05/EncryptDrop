@@ -20,10 +20,28 @@ test('save a complete folder as one ZIP with nested and empty files', async ({ p
   for (const [path, body] of Object.entries(files)) await writeFile(info.outputPath(path), body);
   await page.locator('input[webkitdirectory]').setInputFiles(info.outputPath('Project'));
   await send(page, guest);
+  await expect(button(page, 'Expand folder Project')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('progressbar', { name: 'Project' })).toHaveAttribute('aria-valuenow', '0');
+  const summary = guest.locator('dialog[open] summary');
+  await expect(summary).toContainText('Project');
+  await summary.click();
+  await expect(guest.getByText('Project/资料/notes.txt')).toBeVisible();
+  await summary.click();
   if (info.project.name === 'chromium') await expect(button(guest, 'Save folder')).toBeVisible();
   await button(guest, 'Accept as ZIP').click();
   const link = guest.getByRole('link', {name: 'Save folder as ZIP'});
   await expect(link).toBeVisible();
+  for (const peer of [page, guest]) {
+    const files = peer.locator('.transfer-line');
+    await expect(peer.getByRole('progressbar', { name: 'Project' })).toHaveAttribute('aria-valuenow', '100');
+    await expect(files).toHaveCount(0);
+    await button(peer, 'Expand folder Project').click();
+    await expect(files).toHaveCount(3);
+    await expect(peer.getByRole('heading', {name:'Project/资料/notes.txt'})).toBeVisible();
+    await fits(peer);
+    await button(peer, 'Collapse folder Project').click();
+    await expect(files).toHaveCount(0);
+  }
   await fits(guest);
   const saving = guest.waitForEvent('download');
   await link.click();

@@ -19,7 +19,7 @@ function entries(files) {
   });
 }
 
-function Archive({ files }) {
+function Archive({ files, inline }) {
   // This component mounts only once all files in one acceptance are complete.
   const [contents] = useState(() => entries(files));
   const [url, setUrl] = useState('');
@@ -50,8 +50,8 @@ function Archive({ files }) {
     };
   }, [contents]);
 
-  return <section className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3 space-y-2 min-w-0">
-    <p className="text-sm font-semibold break-all">{name} · {files.length} {files.length === 1 ? 'file' : 'files'}</p>
+  return <section className={inline ? "mt-3" : "rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3 space-y-2 min-w-0"}>
+    {!inline && <p className="text-sm font-semibold break-all">{name} · {files.length} {files.length === 1 ? 'file' : 'files'}</p>}
     {url ? <a className="action primary w-full" href={url} download={name}>
       <FiDownload/>{folder ? 'Save folder as ZIP' : 'Save all as ZIP'}
     </a> : <p role="status" className="text-xs">{failed
@@ -60,7 +60,7 @@ function Archive({ files }) {
   </section>;
 }
 
-export default function FolderDownloads({ transfers }) {
+export default function FolderDownloads({ transfers, inline = false }) {
   const groups = new Map();
   for (const file of transfers) {
     if (!file.archive || file.direction !== 'download') continue;
@@ -71,6 +71,6 @@ export default function FolderDownloads({ transfers }) {
     if (files.length !== archive.count || !files.every(file =>
       file.isCompleted && !file.isCanceled && file.blob && file.sha256Match !== false
     )) return null;
-    return <Archive key={archive.id} files={files}/>;
+    return <Archive key={archive.id} files={files} inline={inline}/>;
   });
 }
