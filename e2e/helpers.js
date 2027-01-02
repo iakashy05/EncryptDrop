@@ -27,7 +27,14 @@ export async function join(host, guest) {
   const tab = button(guest, 'Join room');
   if (await tab.isVisible()) await tab.click();
   await guest.getByLabel('Room code or link').fill(code);
-  for (const page of [host, guest]) await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  // Allow the same negotiation window as the app, and report a room error immediately.
+  await Promise.all([host, guest].map(async page => {
+    const connected = page.getByText('Connected', { exact: true });
+    const failed = page.getByRole('heading', { name: 'Unable to connect' });
+    await expect(connected.or(failed)).toBeVisible({ timeout: 31000 });
+    if (await failed.isVisible()) throw new Error(await page.locator('.feedback').innerText());
+    await expect(connected).toBeVisible();
+  }));
 }
 
 export async function select(page, name, buffer) {
