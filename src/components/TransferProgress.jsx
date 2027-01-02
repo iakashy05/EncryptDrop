@@ -1,4 +1,5 @@
 import React from 'react';
+import FolderDownloads from './FolderDownloads';
 import {
   FiPause,
   FiPlay,
@@ -40,7 +41,8 @@ export default function TransferProgress({
   if (!transfers || transfers.length === 0) return null;
 
   const doneCount = transfers.filter((t) => t.isCompleted || t.isCanceled).length;
-  const hasFinished = doneCount > 0;
+  // Clearing a single completed file mid-batch would make its ZIP incomplete.
+  const hasFinished = doneCount > 0 && !transfers.some(t => t.archive && !t.isCompleted && !t.isCanceled);
   const totalBytesAll = transfers.reduce((acc, t) => acc + (t.size || t.totalBytes || 0), 0);
   const transferredBytesAll = transfers.reduce(
     (acc, t) => acc + (t.direction === 'upload' ? (t.sentBytes || 0) : (t.receivedBytes || 0)),
@@ -96,6 +98,7 @@ export default function TransferProgress({
         </div>
       )}
 
+      <FolderDownloads transfers={transfers}/>
       {/* Individual Transfer Cards */}
       <div className="transfer-list space-y-3 max-h-96 overflow-y-auto pr-1 custom-scrollbar">
         {transfers.map((item) => {

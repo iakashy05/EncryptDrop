@@ -579,7 +579,8 @@ export class TransferManager {
         t.savedToDisk = true;
         t.writable = null;
       } else {
-        t.downloadUrl = URL.createObjectURL(new Blob(t.chunks, { type: t.type }));
+        t.blob = new Blob(t.chunks, { type: t.type });
+        t.downloadUrl = URL.createObjectURL(t.blob);
       }
     } catch {
       if (!t.isCanceled) this._failDownload(fileId);
@@ -590,7 +591,7 @@ export class TransferManager {
     t.chunks = [];
     t.receivedChunkIndices.clear();
     if (t.hash) this._emitEvent('file-verified', { fileId, sha256Match: true });
-    this._emitEvent('file-complete', { fileId, name: t.name, size: t.size, downloadUrl: t.downloadUrl, savedToDisk: t.savedToDisk });
+    this._emitEvent('file-complete', { fileId, name: t.name, size: t.size, downloadUrl: t.downloadUrl, blob: t.blob, savedToDisk: t.savedToDisk });
     this._notify({ type: 'RECEIPT', fileId, result: t.savedToDisk ? 'saved' : 'received' });
     playCompleteChime();
     triggerHapticSuccess();

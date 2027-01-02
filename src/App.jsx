@@ -13,7 +13,7 @@ import { signalingService } from './services/socketSignaling';
 import { WebRTCManager } from './services/webrtc';
 import { TransferManager } from './services/transferManager';
 import { acquireWakeLock, releaseWakeLock } from './services/wakeLock';
-import { prepareStreamTargets } from './services/fileSystem';
+import { prepareStreamTargets, supportsDirectoryPicker } from './services/fileSystem';
 import {
   playConnectChime,
   playDisconnectChime,
@@ -644,10 +644,14 @@ export default function App() {
     });
 
     transferManager.on('batch-start', (files) => {
+      // Group by this local acceptance, never by a peer-controlled batch ID.
+      const archive = files.length > 1 || files[0].path.includes('/')
+        ? { id: files[0].fileId, count: files.length } : null;
       setTransfers((prev) => [
         ...prev,
         ...files.map((f) => ({
           ...f,
+          archive,
           direction: 'download',
           receivedBytes: 0,
           totalBytes: f.size,
@@ -662,11 +666,11 @@ export default function App() {
     transferManager.on('stage', ({ fileId, stage }) => {
       setTransfers(prev => prev.map(t => t.fileId === fileId ? { ...t, stage } : t));
     });
-    transferManager.on('file-complete', ({ fileId, downloadUrl, savedToDisk }) => {
+    transferManager.on('file-complete', ({ fileId, downloadUrl, blob, savedToDisk }) => {
       setTransfers((prev) =>
         prev.map((t) =>
           t.fileId === fileId
-            ? { ...t, isCompleted: true, stage: null, progressPercent: 100, downloadUrl, savedToDisk: Boolean(savedToDisk) }
+            ? { ...t, isCompleted: true, stage: null, progressPercent: 100, downloadUrl, blob, savedToDisk: Boolean(savedToDisk) }
             : t
         )
       );
@@ -702,7 +706,7 @@ export default function App() {
   };
 
   // Transfer Approval Actions
-  const handleAcceptTransfer = async (batchId) => {
+  const handleAcceptTransfer = async (batchId, asZip = false) => {
     if (!transferManagerRef.current) {
       setIncomingRequest(null);
       return;
@@ -711,7 +715,7 @@ export default function App() {
     // Open File System Access save/directory picker inside the user click gesture
     const files = incomingRequest?.batchId === batchId ? incomingRequest.files : [];
     const manager = transferManagerRef.current;
-    const { mode, writables } = await prepareStreamTargets(files);
+    const { mode, writables } = asZip ? { mode: 'ram', writables: null } : await prepareStreamTargets(files);
     if (mode === 'aborted') {
       // User dismissed the save dialog — keep approval modal open
       return;
@@ -829,6 +833,7 @@ export default function App() {
     if (incomingRequest) approval.current?.showModal();
   }, [incomingRequest]);
 
+  const hasFolder = incomingRequest?.files.some(file => file.path.includes('/'));
   return (
     <div className="min-h-[100dvh] app-shell flex flex-col relative selection:bg-sky-500/20">
       <Navbar
@@ -961,6 +966,15 @@ export default function App() {
               ))}
             </div>
 
+            {hasFolder && <p className="text-xs text-slate-300">
+              {supportsDirectoryPicker()
+                ? 'Choose a destination to save the folder and its subfolders, or receive one ZIP instead.'
+                : 'Save the whole folder as one ZIP after the transfer. Extract it to see the subfolders.'}
+            </p>}
+            {hasFolder && supportsDirectoryPicker() &&
+              <button className="action w-full" onClick={() => handleAcceptTransfer(incomingRequest.batchId, true)}>
+                Accept as ZIP
+              </button>}
             <div className="approval-actions flex items-center gap-3 pt-1">
               <button
                 autoFocus
@@ -973,7 +987,7 @@ export default function App() {
                 onClick={() => handleAcceptTransfer(incomingRequest.batchId)}
                 className="flex-1 py-2.5 px-4 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-xl transition-all active:scale-95 shadow-lg shadow-sky-600/20"
               >
-                Accept & Download
+                {hasFolder ? (supportsDirectoryPicker() ? 'Save folder' : 'Accept as ZIP') : 'Accept & Download'}
               </button>
             </div>
           </div>

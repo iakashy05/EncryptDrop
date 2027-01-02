@@ -39,4 +39,6 @@ sequenceDiagram
 
 WebRTC data channels use DTLS for transport encryption. See [MDN’s data channel guide](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels). The application trusts the served JavaScript, both endpoint devices and the signaling service during pairing. It has no independently authenticated device identities. The SHA-256 comparison checks consistency with bytes sent by the peer. It does not establish file provenance or scan for malware.
 
+Folder downloads can be written directly to a chosen directory where supported. Otherwise the receiver can save a ZIP assembled locally from the completed files. Allow extra space for the archive and save it before clearing transfers or ending the session. Empty directories are omitted because browsers share file paths only.
+
 Only accept expected files. Review paths before choosing a destination folder. End the session when finished. Use the refresh icon to replace an unused invitation. For an incident, privately contact the deployment operator with browser versions, approximate time and redacted reproduction steps. Keep live codes, relay credentials, personal files and raw traces out of public issues.
