@@ -71,6 +71,7 @@ export default function App() {
   const transferManagerRef = useRef(null);
   const lastBytesRef = useRef(0);
   const speedIntervalRef = useRef(null);
+  const startupRef = useRef(null);
   const disconnectTimerRef = useRef(null);
   const isConnectedRef = useRef(false);
   const isHostRef = useRef(false);
@@ -328,27 +329,46 @@ export default function App() {
     }
     signalingService.connect(signalingUrl);
 
-    // Fetch ICE / TURN servers from signaling server so mobile SIM <-> Wi-Fi works seamlessly
+    // Start HTTP and Socket.IO together. Render may need a minute to wake.
+    startupRef.current?.abort();
+    const startup = new AbortController();
+    startupRef.current = startup;
+    const slow = setTimeout(() => {
+      if (!startup.signal.aborted) setConnectionState('Waking server…');
+    }, 3500);
+    const deadline = Date.now() + 90000;
     let iceServers = null;
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
-      const res = await fetch(`${signalingUrl.replace(/\/$/, '')}/api/ice-servers`, {
-        signal: controller.signal
-      });
-      clearTimeout(timeout);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-          iceServers = data.iceServers;
+      for (let attempt = 0; !startup.signal.aborted && Date.now() < deadline; attempt++) {
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        startup.signal.addEventListener('abort', cancel);
+        const timer = setTimeout(cancel, Math.min(15000, deadline - Date.now()));
+        try {
+          const res = await fetch(`${signalingUrl.replace(/\/$/, '')}/api/ice-servers`, {
+            signal: controller.signal, cache: 'no-store'
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.iceServers) && data.iceServers.length) {
+              iceServers = data.iceServers;
+              break;
+            }
+          } else if (res.status < 500) break;
+        } catch {
+          // Retry transient network errors and the host's HTML wake-up response.
+        } finally {
+          clearTimeout(timer);
+          startup.signal.removeEventListener('abort', cancel);
         }
+        if (startup.signal.aborted || !navigator.onLine || (attempt >= 1 && signalingService.socket?.connected)) break;
+        await new Promise(resolve => setTimeout(resolve, Math.min(4000, 750 * (attempt + 1))));
       }
-    } catch {
-      // Fall back silently to built-in STUN / VITE_TURN_* config
+    } finally {
+      clearTimeout(slow);
     }
-
-    // Guard against overlapping initP2P calls
-    if (webrtcRef.current !== webrtc) return;
+    if (startup.signal.aborted || webrtcRef.current !== webrtc) return;
+    setConnectionState(isHost ? 'Preparing room' : 'Connecting…');
 
     const fail = (message) => {
       if (webrtcRef.current !== webrtc || isConnectedRef.current) return;
@@ -361,6 +381,10 @@ export default function App() {
       clearTimeout(disconnectTimerRef.current);
       disconnectTimerRef.current = setTimeout(() => fail('Connection timed out. Check both devices and try again.'), 30000);
     };
+    if (!navigator.onLine) return fail('You’re offline. Reconnect and retry.');
+    if (!iceServers && Date.now() >= deadline && !signalingService.socket?.connected) {
+      return fail('The pairing service is still unavailable. Please retry.');
+    }
     if (!window.RTCPeerConnection) return fail('This browser does not support WebRTC. Try a recent browser.');
     startDeadline();
     try {
@@ -754,6 +778,7 @@ export default function App() {
   };
 
   const cleanupAndResetSession = (isExplicitEnd = false) => {
+    startupRef.current?.abort();
     releaseWakeLock();
     if (disconnectTimerRef.current) {
       clearTimeout(disconnectTimerRef.current);

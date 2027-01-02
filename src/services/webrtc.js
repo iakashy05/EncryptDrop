@@ -52,7 +52,8 @@ export class WebRTCManager {
       iceServers: Array.isArray(customIceServers) && customIceServers.length > 0
         ? customIceServers
         : buildIceServers(),
-      iceCandidatePoolSize: 10,
+      // Allocate relay candidates only when a second device joins.
+      iceCandidatePoolSize: 0,
       bundlePolicy: 'max-bundle'
     };
 

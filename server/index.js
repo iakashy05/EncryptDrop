@@ -58,20 +58,25 @@ app.get('/api/ice-servers', async (req, res) => {
     iceServers.push(turnServer);
   }
 
-  // Option 2: Ephemeral TURN credentials from Metered.ca API
+  // Option 2: Provider-issued TURN credentials from Metered.ca API
   if (process.env.METERED_APP_DOMAIN && process.env.METERED_API_KEY) {
-    try {
-      const meteredUrl = `https://${process.env.METERED_APP_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
-      const response = await fetch(meteredUrl, { signal: AbortSignal.timeout(2300) });
-      if (response.ok) {
-        const dynamicServers = await response.json();
-        if (Array.isArray(dynamicServers)) {
-          return res.json({ iceServers: [...iceServers, ...dynamicServers] });
-        }
+    const meteredUrl = `https://${process.env.METERED_APP_DOMAIN}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(meteredUrl, { signal: AbortSignal.timeout(4000), redirect: 'error' });
+        if (response.status >= 500) continue;
+        if (!response.ok) break;
+        const entries = await response.json();
+        if (!Array.isArray(entries)) break;
+        const relays = entries.filter(entry => entry?.username && entry.credential &&
+          [entry.urls].flat().some(url => /^turns?:/i.test(url)));
+        if (relays.length) return res.json({ iceServers: [...iceServers, ...relays] });
+        break;
+      } catch {
+        // Never log the request URL or credentials.
       }
-    } catch (err) {
-      console.warn('[EncryptDrop Signaling] Failed to fetch Metered TURN creds');
     }
+    console.warn('[EncryptDrop Signaling] Metered TURN unavailable, using fallback ICE servers');
   }
 
   return res.json({ iceServers });

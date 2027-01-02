@@ -39,7 +39,10 @@ class SocketSignalingService {
       }
     });
 
-    this.socket.on('connect_error', () => this._emitEvent('unavailable'));
+    // Socket.IO retries temporary startup failures within the app's pairing deadline.
+    this.socket.on('connect_error', () => {
+      if (!this.socket?.active) this._emitEvent('unavailable');
+    });
     this.socket.on('disconnect', () => this._emitEvent('unavailable'));
     this.socket.on('room-created', ({ resumeKey, ...data }) => {
       this.resumeKey = resumeKey;

@@ -26,7 +26,7 @@ EncryptDrop connects two browsers over an encrypted WebRTC data channel. No acco
 ## Send a file
 
 1. Open EncryptDrop on both devices. Choose **Add files** or drop a folder on the page.
-2. On the other device, select **Join room**. Enter the first device’s code, scan its QR code, or open its invitation link. Unused invitations expire after ten minutes by default.
+2. On the other device, select **Join room**. Enter the first device’s code or open its invitation link. Phones and tablets also offer **Scan QR** with a camera or saved image. Unused invitations expire after ten minutes by default.
 3. Check the displayed device names. Choose **Send Files** and review the incoming list before accepting.
 4. If the receiving browser shows **Save File**, download the file before closing the page. **Received by peer** confirms receipt in memory. **Saved by peer** indicates that the destination stream closed successfully.
 
@@ -76,6 +76,8 @@ The frontend is a static Vite build. The signaling service runs Express and Sock
 | `VITE_SIGNALING_URL` | Frontend build | HTTPS origin of the signaling service |
 | `CORS_ORIGIN` | Signaling service | Allowed frontend origins |
 | `ROOM_TTL_MS` | Signaling service | Unused invitation lifetime, default 600000 ms |
+
+On free Render instances, the first room after inactivity can take about a minute to open. Leave the page open while the server wakes.
 
 Configure TURN for devices on networks that cannot connect directly. Keep provider API keys on the server. See [environment settings](.env.example) and the [deployment checklist](docs/deployment.md) for relay configuration, release checks and rollback.
 

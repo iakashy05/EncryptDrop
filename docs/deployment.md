@@ -16,6 +16,14 @@ Deploy the frontend and signaling process together from the same commit. The Ver
 
 All Vite-prefixed values ship to browsers. Keep the provider key on the server. Browsers receive the ICE configuration, including any static relay credentials. Prefer short-lived credentials and configure usage limits with the relay provider. An origin check is not client authentication. Rate-limit HTTP credential requests and socket handshakes at your reverse proxy.
 
+## Free hosting and relay checks
+
+Render can sleep after 15 idle minutes. The app starts the socket and ICE request together, shows a wake-up message after 3.5 seconds and retries transient failures for up to roughly 90 seconds. This does not prevent sleep.
+
+For [Metered Open Relay](https://www.metered.ca/tools/openrelay/), set the two Metered variables above in Render and redeploy. Use the TURN credentials endpoint API key and the hostname shown in the provider dashboard. Check your monthly quota before transferring large files.
+
+To verify TURN against a configured environment, set `TEST_RELAY_ONLY=1` and run the Playwright “two tabs” test with tracing off. Both peers must use a relay to complete the verified download. The default local Playwright server inherits environment variables from the test process. Clear the flag afterward.
+
 ## Release procedure
 
 1. Use Node 24. Run `npm ci`, `npm test`, `npm run build` and the browser checks in the [README](../README.md). The CI workflow performs the same checks on Linux. Only synthetic data should appear in browser traces.

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import Scanner from './Scanner';
-import { invitationCode } from '../services/sharing';
+import { deviceKind, invitationCode } from '../services/sharing';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   FiShare2,
@@ -57,6 +57,8 @@ export default function SessionPairing({
   onJoinSession,
   onCancelJoin
 }) {
+  const mobile = deviceKind() !== 'computer';
+  const waking = connectionState === 'Waking server…';
   const [scanning, setScanning] = useState(false);
   const stopScanner = React.useCallback(() => setScanning(false), []);
   const [now, setNow] = useState(Date.now);
@@ -163,7 +165,7 @@ export default function SessionPairing({
     return <section className="panel feedback" role="status">
       <div className="symbol">{joinError ? <FiAlertCircle/> : <FiShield/>}</div>
       <h2>{joinError ? 'Unable to connect' : 'Connecting devices…'}</h2>
-      <p>{joinError || 'Keep both pages open while the devices connect.'}</p>
+      <p>{joinError || (waking ? 'Waking the pairing server. This can take about a minute. Keep both pages open.' : 'Keep both pages open while the devices connect.')}</p>
       {joinError && <button className="action primary" onClick={() => isJoining ? onJoinSession(sessionId) : reset('share')}><FiRefreshCw/> Retry</button>}
       <button className="action" onClick={() => reset('join')}>Enter another code</button>
       <button className="plain" onClick={() => reset('share')}>Create a new room</button>
@@ -181,9 +183,9 @@ export default function SessionPairing({
     <div className="pair-grid">
       <section className={'panel host ' + (activeTab === 'share' ? 'active' : '')}>
         <h2><span className="symbol"><FiRadio/></span>Share a room</h2>
-        <p>Scan with your other device or share the code.</p>
+        <p>{waking ? 'Starting the pairing server. This can take about a minute.' : 'Scan with your other device or share the code.'}</p>
         <div className="invite">
-          <div className="qr">{ready ? <QRCodeSVG value={pairingUrl} size={120} level="M" title="Scan to join room"/> : <FiRefreshCw className="animate-spin text-slate-600"/>}</div>
+          <div className="qr">{ready ? <QRCodeSVG value={pairingUrl} size={144} marginSize={4} shapeRendering="crispEdges" level="M" title="Scan to join room"/> : <FiRefreshCw className="animate-spin text-slate-600"/>}</div>
           <div className="identity">
             <label>Room code</label>
             <button disabled={!ready} className="code" aria-label={'Copy room code ' + (ready ? sessionId : '')} onClick={handleCopyCode}>
@@ -210,10 +212,10 @@ export default function SessionPairing({
         </div>
         <div className="flex gap-2">
           <button className="action primary flex-1" disabled={!valid}>Connect <FiArrowRight/></button>
-          <button type="button" className="action" onClick={() => setScanning(true)}><FiCamera/> Scan QR</button>
+          {mobile && <button type="button" className="action" onClick={() => setScanning(true)}><FiCamera/> Scan QR</button>}
         </div>
       </form>
     </div>
-    {scanning && <Scanner onClose={stopScanner} onJoin={onJoinSession} room={sessionId}/>}
+    {mobile && scanning && <Scanner onClose={stopScanner} onJoin={onJoinSession} room={sessionId}/>}
   </section>;
 }

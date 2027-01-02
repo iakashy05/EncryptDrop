@@ -89,6 +89,7 @@ nav svg,.action svg {font-size:18px}
 [data-theme=light] .join .symbol {color:#6345cf}
 .invite,.entry {display:flex;min-height:150px;margin:22px 0;align-items:center;gap:clamp(16px,2vw,30px)}
 .qr {display:grid;place-items:center;background:white;padding:12px;border-radius:15px;width:144px;height:144px;flex-shrink:0}
+.qr:has(svg:not(.animate-spin)) {padding:0}
 .qr svg {max-width:100%;height:auto}
 .identity label,.entry label {display:block;font-size:13px;font-weight:700;color:var(--muted)}
 .code {display:flex;gap:10px;align-items:center;letter-spacing:.08em;font:700 clamp(21px,2.2vw,29px) monospace;margin:6px 0 14px}

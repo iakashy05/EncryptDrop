@@ -33,6 +33,13 @@ test('pairing layout, rotation, theme and keyboard navigation', async ({ page })
 
 test('two tabs, preview, approval, verified download and text', async ({ page, context }) => {
   test.skip(!await page.evaluate(() => typeof RTCPeerConnection === 'function'), 'No WebRTC in this browser build');
+  if (process.env.TEST_RELAY_ONLY === '1') {
+    await context.addInitScript(() => {
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        constructor(config) { super({...config, iceTransportPolicy: 'relay'}); }
+      };
+    });
+  }
   const guest = await context.newPage();
   await fallback(guest);
   await guest.setViewportSize({ width: 320, height: 568 });
