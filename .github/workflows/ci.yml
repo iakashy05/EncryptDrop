@@ -21,7 +21,16 @@ jobs:
       - run: npm run build
         env:
           VITE_SIGNALING_URL: https://signal.example.test
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - name: Install Playwright browsers
+        run: |
+          install_browsers() {
+            timeout --kill-after=30s 5m npx playwright install --with-deps chromium firefox webkit
+          }
+          if ! install_browsers; then
+            echo "::warning::Browser setup failed or timed out. Retrying once."
+            sleep 10
+            install_browsers
+          fi
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
