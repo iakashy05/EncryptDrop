@@ -30,46 +30,18 @@ export default function Scanner({ onClose, onJoin, room }) {
       try {
         if (window.BarcodeDetector) detector = new window.BarcodeDetector({ formats: ['qr_code'] });
       } catch { /* QR detection isn't available on every browser. */ }
+      const reader = import('../services/qrReader').catch(() => null);
       const { default: decode } = await import('jsqr');
       if (stopped) return;
-      // Keep the captured pixels for small codes instead of shrinking the whole
-      // portrait frame. Alternate with a full view for off-centre invitations.
-      function readPixels(source, w, h, crop) {
-        const width = crop ? Math.floor(Math.min(w, h) * 0.42) : w;
-        const height = crop ? width : h;
-        const scale = crop ? Math.min(3, 900 / width) : Math.min(1, (image ? 2048 : 1280) / Math.max(w,h));
-        const cw = Math.round(width * scale), ch = Math.round(height * scale);
-        if (canvas.width !== cw || canvas.height !== ch) {
-          canvas.width = cw;
-          canvas.height = ch;
-        }
-        context.drawImage(source, (w-width)/2, (h-height)/2, width, height, 0, 0, cw, ch);
-        const frame = context.getImageData(0, 0, cw, ch);
-        return decode(frame.data, cw, ch, { inversionAttempts: 'dontInvert' })?.data;
-      }
-
       let frameIndex = 0;
-      async function scan(source, w, h) {
-        if (!w || !h || stopped) return false;
-        let raw;
-        if (detector) {
-          try {
-            let deadline;
-            const codes = await Promise.race([
-              detector.detect(source),
-              new Promise(resolve => { deadline = setTimeout(() => resolve(null), 700); })
-            ]).finally(() => clearTimeout(deadline));
-            if (!codes) detector = null;
-            raw = codes?.find(item => invitationCode(item.rawValue, location.origin))?.rawValue;
-          } catch { detector = null; }
-        }
-        if (stopped) return false;
-        raw ||= readPixels(source, w, h, !image && frameIndex++ % 2 === 0);
-        if (!raw && image) raw = readPixels(source, w, h, true);
-        if (!raw) return false;
-        const code = invitationCode(raw, location.origin);
-        if (!code || code === room) {
-          setHint('Choose an invitation from another device on this site.');
+      let busy = false;
+      let useReader = true;
+      function accept(values) {
+        if (stopped || !values?.length) return false;
+        const code = values.map(value => invitationCode(value, location.origin))
+          .find(value => value && value !== room);
+        if (!code) {
+          setHint('QR detected. Use a different room on this site.');
           return true;
         }
         stopped = true;
@@ -78,13 +50,67 @@ export default function Scanner({ onClose, onJoin, room }) {
         onJoin(code);
         return true;
       }
+      // Do not make the video loop wait for a native detector or WASM download.
+      // At most one asynchronous decode runs at a time alongside the JS fallback.
+      async function readAdvanced(frame) {
+        if (busy || stopped) return false;
+        busy = true;
+        try {
+          const module = useReader && await reader;
+          if (!module) useReader = false;
+          if (module && !stopped) {
+            try {
+              if (accept(await module.readQr(frame))) return true;
+            } catch { useReader = false; }
+          }
+          if (detector && !stopped) {
+            try {
+              let timeout;
+              const found = await Promise.race([
+                detector.detect(frame),
+                new Promise(resolve => { timeout = setTimeout(() => resolve(null), 500); })
+              ]).finally(() => clearTimeout(timeout));
+              if (!found) { detector = null; return false; }
+              return accept(found.map(item => item.rawValue));
+            } catch { detector = null; }
+          }
+          return false;
+        } finally { busy = false; }
+      }
+
+      async function scan(source, w, h) {
+        if (!w || !h || stopped) return false;
+        const pass = frameIndex++ % 3;
+        // First inspect the complete view, then the central square and a
+        // magnified region. Never rely on the overlay matching sensor dimensions.
+        const side = Math.round(Math.min(w, h) * (pass === 2 ? 0.45 : 1));
+        const sw = pass ? side : w, sh = pass ? side : h;
+        const limit = image ? 2304 : pass ? 800 : 1440;
+        const scale = Math.min(pass === 2 ? 3 : 1, limit / Math.max(sw, sh));
+        const cw = Math.round(sw * scale), ch = Math.round(sh * scale);
+        if (canvas.width !== cw) canvas.width = cw;
+        if (canvas.height !== ch) canvas.height = ch;
+        context.drawImage(source, (w-sw)/2, (h-sh)/2, sw, sh, 0, 0, cw, ch);
+        const frame = context.getImageData(0, 0, cw, ch);
+        const fallback = image || pass !== 0 || busy || !useReader;
+        const pending = readAdvanced(frame);
+        if (fallback) {
+          const result = decode(frame.data, cw, ch, { inversionAttempts: 'attemptBoth' });
+          if (result && accept([result.data])) return true;
+        }
+        if (!image) return false;
+        return Promise.race([pending, new Promise(resolve => setTimeout(() => resolve(false), 2500))]);
+      }
       if (image) {
         const img = new Image();
         const url = URL.createObjectURL(image);
         try {
           img.src = url;
           await img.decode();
-          if (!stopped && !await scan(img, img.naturalWidth, img.naturalHeight)) setHint('No QR code found. Choose another image.');
+          for (let pass = 0; pass < 3 && !stopped; pass++) {
+            if (await scan(img, img.naturalWidth, img.naturalHeight)) return;
+          }
+          if (!stopped) setHint('No QR code found. Choose another image.');
         } finally { URL.revokeObjectURL(url); }
         return;
       }
@@ -117,7 +143,10 @@ export default function Scanner({ onClose, onJoin, room }) {
       };
       player.muted = true;
       player.srcObject = stream;
-      await player.play();
+      const play = () => player.play().catch(() => {
+        if (!stopped && player.paused) setHint('Camera paused. Restart the camera.');
+      });
+      play();
       if (stopped) return;
       setHint('Center the QR code in the frame and hold steady.');
       const started = performance.now();
@@ -127,10 +156,15 @@ export default function Scanner({ onClose, onJoin, room }) {
         try {
           if (!guided && performance.now() - started > 4500) {
             guided = true;
-            setHint('Tap the QR code on the other screen to enlarge it. Move closer until it looks sharp.');
+            setHint('Keep all four corners visible. If the code is blurry, move back a little.');
           }
-          if (player.paused && !document.hidden) await player.play();
-          if (player.readyState >= 2) await scan(player, player.videoWidth, player.videoHeight);
+          if (player.paused && !document.hidden) play();
+          if (player.videoWidth && player.videoHeight) {
+            if (!frameIndex) setHint('Scanning… Keep the entire white border in view.');
+            await scan(player, player.videoWidth, player.videoHeight);
+          } else if (guided) {
+            setHint('No camera frames received. Switch cameras or restart.');
+          }
         } catch {
           if (!stopped) setHint('Could not read the camera frame. Retry or choose a QR image.');
         }

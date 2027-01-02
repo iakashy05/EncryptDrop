@@ -188,10 +188,10 @@ export default function SessionPairing({
         <div className="invite">
           {ready ? <>
             <button type="button" className="qr" aria-label="Enlarge QR code" onClick={() => enlarged.current.showModal()}>
-              <QRCodeSVG value={pairingUrl} size={144} marginSize={4} shapeRendering="crispEdges" level="M"/>
+              <QRCodeSVG value={pairingUrl} size={144} includeMargin shapeRendering="crispEdges" level="M"/>
             </button>
             <dialog ref={enlarged} className="panel help qr-large" aria-label="Room QR code">
-              <QRCodeSVG value={pairingUrl} size={492} marginSize={4} shapeRendering="crispEdges" level="M"/>
+              <QRCodeSVG value={pairingUrl} size={492} includeMargin shapeRendering="crispEdges" level="M"/>
               <button type="button" className="action w-full" onClick={() => enlarged.current.close()}>Close QR code</button>
             </dialog>
           </> : <div className="qr"><FiRefreshCw className="animate-spin text-slate-600"/></div>}

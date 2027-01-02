@@ -89,9 +89,9 @@ nav svg,.action svg {font-size:18px}
 [data-theme=light] .join .symbol {color:#6345cf}
 .invite,.entry {display:flex;min-height:150px;margin:22px 0;align-items:center;gap:clamp(16px,2vw,30px)}
 .qr {display:grid;place-items:center;background:white;padding:12px;border-radius:15px;width:144px;height:144px;flex-shrink:0}
-button.qr {padding:0;cursor:zoom-in;grid-template-columns:minmax(0,1fr)}
+button.qr {padding:0;background:white;cursor:zoom-in;grid-template-columns:minmax(0,1fr)}
 .qr-large {width:min(540px,94vw);padding:16px}
-.qr-large svg {display:block;width:min(100%,70dvh);height:auto;margin:0 auto 14px;border-radius:12px}
+.qr-large svg {display:block;background:white;width:min(100%,70dvh);height:auto;margin:0 auto 14px}
 .camera-view {position:relative;clear:both;overflow:hidden;border-radius:14px;margin-top:18px}
 .camera-view::after {content:'';position:absolute;inset:0;margin:auto;width:min(60%,24dvh);aspect-ratio:1;height:auto;max-height:100%;border:2px solid white;border-radius:14px;box-shadow:0 0 0 100vmax #03081845;pointer-events:none}
 .qr svg {max-width:100%;height:auto}
