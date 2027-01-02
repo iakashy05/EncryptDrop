@@ -26,7 +26,7 @@ To verify TURN against a configured environment, set `TEST_RELAY_ONLY=1` and run
 
 ## Release procedure
 
-1. Use Node 24. Run `npm ci`, `npm test`, `npm run build` and the browser checks in the [README](../README.md). The CI workflow performs the same checks on Linux. Only synthetic data should appear in browser traces.
+1. Use Node 24. Run `npm ci`, `npm test`, `npm run build`, `npx playwright install --with-deps chromium firefox webkit` and `npm run test:e2e`. The CI workflow performs the same checks on Linux. Only synthetic data should appear in browser traces.
 2. Deploy the signaling server first with `npm ci --omit=dev` and `npm run server`. Use a single always-on instance. Room membership and timers are process-local. Scaling horizontally requires shared membership state and coordinated Socket.IO routing.
 3. Enable HTTPS and WebSocket forwarding on `/socket.io/`. Set proxy timeouts above the 25-second ping interval plus the 60-second timeout. Verify `GET /healthz` returns HTTP 200 with `ok` set to `true` and, on Render, the deployed commit prefix. This only checks the process. Test ICE separately.
 4. Configure Vercel with build command `npm run build`, output `dist` and the frontend variable above. Rebuild after changing it. Add preview origins explicitly to the Node allowlist. The rules in [vercel.json](../vercel.json) set response headers, permit the camera on the same site and prevent caching the service worker.
