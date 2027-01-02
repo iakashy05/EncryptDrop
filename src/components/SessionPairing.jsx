@@ -57,6 +57,7 @@ export default function SessionPairing({
   onJoinSession,
   onCancelJoin
 }) {
+  const enlarged = useRef(null);
   const mobile = deviceKind() !== 'computer';
   const waking = connectionState === 'Waking server…';
   const [scanning, setScanning] = useState(false);
@@ -183,9 +184,17 @@ export default function SessionPairing({
     <div className="pair-grid">
       <section className={'panel host ' + (activeTab === 'share' ? 'active' : '')}>
         <h2><span className="symbol"><FiRadio/></span>Share a room</h2>
-        <p>{waking ? 'Starting the pairing server. This can take about a minute.' : 'Scan with your other device or share the code.'}</p>
+        <p>{waking ? 'Starting the pairing server. This can take about a minute.' : 'Tap the QR code to enlarge it or share the room code.'}</p>
         <div className="invite">
-          <div className="qr">{ready ? <QRCodeSVG value={pairingUrl} size={144} marginSize={4} shapeRendering="crispEdges" level="M" title="Scan to join room"/> : <FiRefreshCw className="animate-spin text-slate-600"/>}</div>
+          {ready ? <>
+            <button type="button" className="qr" aria-label="Enlarge QR code" onClick={() => enlarged.current.showModal()}>
+              <QRCodeSVG value={pairingUrl} size={144} marginSize={4} shapeRendering="crispEdges" level="M"/>
+            </button>
+            <dialog ref={enlarged} className="panel help qr-large" aria-label="Room QR code">
+              <QRCodeSVG value={pairingUrl} size={492} marginSize={4} shapeRendering="crispEdges" level="M"/>
+              <button type="button" className="action w-full" onClick={() => enlarged.current.close()}>Close QR code</button>
+            </dialog>
+          </> : <div className="qr"><FiRefreshCw className="animate-spin text-slate-600"/></div>}
           <div className="identity">
             <label>Room code</label>
             <button disabled={!ready} className="code" aria-label={'Copy room code ' + (ready ? sessionId : '')} onClick={handleCopyCode}>

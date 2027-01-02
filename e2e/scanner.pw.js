@@ -6,32 +6,47 @@ test('desktop keeps the invitation but hides scanning even at phone width', asyn
   await page.goto('/');
   await room(page);
   await expect(page.locator('.qr svg')).toBeVisible();
+  await button(page, 'Enlarge QR code').click();
+  await expect(page.getByRole('dialog', {name:'Room QR code'})).toBeVisible();
+  await fits(page);
+  await button(page, 'Close QR code').click();
   await page.setViewportSize({width: 320, height: 568});
   await button(page, 'Join room').click();
   await expect(button(page, 'Scan QR')).toHaveCount(0);
 });
 
-for (const mode of ['camera', 'image']) {
+for (const mode of ['camera', 'image', 'distant']) {
   test('mobile QR pairing via ' + mode, async ({page, context}, info) => {
     test.skip(info.project.name !== 'android');
     await page.goto('/');
     await room(page);
+    await page.setViewportSize({width: 1366, height: 768});
     const png = await page.locator('.qr').screenshot();
     const phone = await context.newPage();
     await phone.addInitScript(({mode, data}) => {
+      if (mode === 'distant') {
+        // A stalled native detector must not prevent the pixel decoder running.
+        window.BarcodeDetector = class { detect() { return new Promise(() => {}); } };
+      }
       navigator.mediaDevices.getUserMedia = async () => {
         if (mode === 'image') throw new DOMException('Denied', 'NotAllowedError');
         const img = new Image();
         img.src = 'data:image/png;base64,' + data;
         await img.decode();
         const canvas = document.createElement('canvas');
-        canvas.width = 640;
-        canvas.height = 480;
+        const distant = mode === 'distant';
+        canvas.width = distant ? 1080 : 640;
+        canvas.height = distant ? 1920 : 480;
         const ctx = canvas.getContext('2d');
         window.stream = canvas.captureStream(10);
         ctx.fillStyle = '#eee';
-        ctx.fillRect(0,0,640,480);
-        ctx.drawImage(img,180,100,280,280);
+        ctx.fillRect(0,0,canvas.width,canvas.height);
+        if (distant) {
+          ctx.translate(535,940);
+          ctx.rotate(0.12);
+          ctx.filter = 'blur(0.5px) contrast(75%)';
+          ctx.drawImage(img,-48,-47,96,94);
+        } else ctx.drawImage(img,180,100,280,280);
         return window.stream;
       };
     }, {mode, data:png.toString('base64')});
@@ -45,7 +60,7 @@ for (const mode of ['camera', 'image']) {
       await phone.locator('dialog input[type=file]').setInputFiles({name:'room.png',mimeType:'image/png',buffer:png});
     }
     for (const peer of [page,phone]) await expect(peer.getByText('Connected',{exact:true})).toBeVisible();
-    if (mode === 'camera') expect(await phone.evaluate(() => window.stream.active)).toBe(false);
+    if (mode !== 'image') expect(await phone.evaluate(() => window.stream.active)).toBe(false);
   });
 }
 
