@@ -948,7 +948,7 @@ export default function App() {
           aria-labelledby="incoming-transfer-title"
           className="approval"
         >
-          <div className="bg-[#121824]/95 border border-slate-700/80 rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-2xl space-y-5">
+          <div className="approval-body bg-[#121824]/95 border border-slate-700/80 rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-2xl">
             <div className="flex items-center space-x-3.5">
               <div className="w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                 <FiDownload className="w-6 h-6" />
@@ -961,7 +961,7 @@ export default function App() {
               </div>
             </div>
 
-            <div className="max-h-44 overflow-y-auto space-y-2 pr-1 bg-[#0b0f17] p-3.5 rounded-xl border border-slate-800">
+            <div className="approval-files max-h-44 overflow-y-auto space-y-2 pr-1 bg-[#0b0f17] p-3.5 rounded-xl border border-slate-800">
               {groupTransfers(incomingRequest.files).map(row => {
                 const entry = f => <div key={f.fileId} className="flex items-center justify-between gap-2 text-xs py-1">
                   <span className="min-w-0 break-all">{f.path || f.name}</span>
@@ -976,16 +976,16 @@ export default function App() {
               })}
             </div>
 
-            {hasFolder && <p className="text-xs text-slate-300">
+            {hasFolder && <p className="approval-note text-xs text-slate-300">
               {supportsDirectoryPicker()
-                ? 'Choose a destination to save the folder and its subfolders, or receive one ZIP instead.'
-                : 'Save the whole folder as one ZIP after the transfer. Extract it to see the subfolders.'}
+                ? 'Choose a destination folder or download a ZIP.'
+                : 'Extract the ZIP to open the folder and its subfolders.'}
             </p>}
             {hasFolder && supportsDirectoryPicker() &&
               <button className="action w-full" onClick={() => handleAcceptTransfer(incomingRequest.batchId, true)}>
                 Accept as ZIP
               </button>}
-            <div className="approval-actions flex items-center gap-3 pt-1">
+            <div className="approval-actions flex items-center gap-3">
               <button
                 autoFocus
                 onClick={() => handleRejectTransfer(incomingRequest.batchId)}

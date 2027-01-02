@@ -192,8 +192,8 @@ function FileCard({ item, onPause, onRetry, onResume, onCancel, speedMbps }) {
             )}
           </div>
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-slate-200 truncate">
-              {item.path || item.name || 'Transferring File...'}
+            <h4 aria-label={item.path || item.name} className="text-sm font-semibold text-slate-200 truncate">
+              {item.path?.slice(item.path.indexOf('/') + 1) || item.name || 'Transferring File...'}
             </h4>
             <p className="text-[11px] text-slate-500 whitespace-normal">
               {sizeLabel} • {statusText}{itemEta ? ` • ${itemEta}` : ''}

@@ -277,7 +277,7 @@ export default function FileSelector({ onSendFiles, isConnected, device, disable
         </div>
       )}
 
-      <div className={isConnected ? "w-full max-w-2xl mx-auto bg-[#121824]/95 border border-slate-800/80 rounded-2xl p-4 sm:p-7 shadow-2xl space-y-4" : "queue w-full space-y-3"}>
+      <div className={isConnected ? "file-picker w-full max-w-2xl mx-auto bg-[#121824]/95 border border-slate-800/80 rounded-2xl p-4 sm:p-7 shadow-2xl space-y-4" : "queue w-full space-y-3"}>
         {/* Dropzone Container */}
         <div
           onDragOver={handleDragOver}
@@ -356,8 +356,8 @@ export default function FileSelector({ onSendFiles, isConnected, device, disable
         }}>Restore unfinished files</button>}
         {/* Selected Files Preview List */}
         {selectedFiles.length > 0 && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="selected-items space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-400 flex items-center gap-1.5">
                 <FiFile className="w-3.5 h-3.5 text-sky-400" />
                 Selected Items ({selectedFiles.length}) • {totalSizeFormatted}
@@ -370,7 +370,7 @@ export default function FileSelector({ onSendFiles, isConnected, device, disable
               </button>
             </div>
 
-            <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+            <div className="selection-list max-h-48 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
               {/* Grouped Folders */}
               {groupedPreview.folders.map((folder) => {
                 const isExpanded = expandedFolders.has(folder.name);
@@ -382,6 +382,7 @@ export default function FileSelector({ onSendFiles, isConnected, device, disable
                     <div className="flex items-center justify-between p-2.5">
                       <button
                         type="button"
+                        aria-expanded={isExpanded}
                         onClick={() => toggleFolder(folder.name)}
                         className="folder-summary flex items-center space-x-2 truncate pr-2 text-left flex-1 hover:text-sky-300 transition-colors"
                       >
@@ -407,12 +408,12 @@ export default function FileSelector({ onSendFiles, isConnected, device, disable
                     </div>
 
                     {isExpanded && (
-                      <div className="border-t border-slate-800/60 px-3 py-1.5 space-y-1 max-h-32 overflow-y-auto custom-scrollbar">
+                      <div className="folder-contents border-t border-slate-800/60 px-3 py-1.5 space-y-1 max-h-32 overflow-y-auto custom-scrollbar">
                         {folder.files.map(({ file, index }) => (
-                          <div key={index} className="flex items-center justify-between text-[11px] py-0.5">
+                          <div key={index} className="flex gap-2 items-center justify-between text-[11px] py-0.5">
                             <Preview file={file}/>
-                            <span className="truncate text-slate-400 pr-2">
-                              {file.webkitRelativePath || file.name}
+                            <span className="flex-1 min-w-0 truncate text-slate-400">
+                              {file.webkitRelativePath?.slice(folder.name.length + 1) || file.name}
                             </span>
                             <button
                               type="button"
@@ -436,7 +437,7 @@ export default function FileSelector({ onSendFiles, isConnected, device, disable
                   key={index}
                   className="flex items-center justify-between p-2.5 bg-[#0b0f17] border border-slate-800/80 rounded-xl text-xs"
                 >
-                  <div className="flex items-center space-x-2 truncate pr-2">
+                  <div className="selected-file flex items-center space-x-2 truncate pr-2">
                     <Preview file={file}/>
                     <span className="truncate text-slate-200">{file.name}</span>
                     <span className="text-slate-500 text-[10px] shrink-0">
